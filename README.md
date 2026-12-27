@@ -26,16 +26,12 @@ Untick what you don't need. Without Java, Ghidra or Python only the parts that u
 
 To remove it, use Windows' list of installed apps. Your dumps stay.
 
-### Without the setup
-
-Unzip `Game-Dumper-3.1-win-x64.zip` and run `Game Dumper.exe`. You need the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64). [Ghidra](https://github.com/NationalSecurityAgency/ghidra/releases), Java 21 or later and Python 3 are found by themselves when they're installed.
-
 ## What it reads
 
 | Engine | What you get | Tested with |
 |---|---|---|
 | Unity (Mono) | C# source, PNG, on request every sprite cut from its atlas, OGG and WAV, OBJ, text, settings as JSON | games |
-| Unity (IL2CPP) | Classes, methods and addresses, `dump.cs`, DLLs for dnSpy, methods as C through Ghidra, and the content above | games |
+| Unity (IL2CPP) | Classes, methods and addresses, `dump.cs`, DLLs you can open in dnSpy or ILSpy, methods as C through Ghidra, and the content above | games |
 | Unity for the web | Classes and content from `.data` and `.wasm` | web builds of 2019.4 and 2022.1 |
 | Unreal 4 and 5 | PNG, sound, glTF models, data as JSON, blueprints as pseudo-code, original files. Encrypted games need the AES key, some need a `.usmap` | sample archives |
 | Unreal 1, 2 and 3 | UnrealScript source, sound, object lists, images from 1 and 2 | Unreal Tournament's packages, small samples of 2 and 3 |
@@ -101,9 +97,9 @@ dotnet publish src/App -c Release -o app
 dotnet publish src/Source2 -c Release -r win-x64 --self-contained false -o app/tools/source2
 ```
 
-Then run `app/Game Dumper.exe`. The release zip holds the same files, moved into `bin` so that only the program is in sight.
+Then run `app/Game Dumper.exe`. The setup installs the same files, moved into `bin` so that only the program is in sight.
 
-The setup is made from that zip:
+To make the setup, zip what is inside `app`, then:
 
 ```
 dotnet build src/Setup -c Release -o out

@@ -50,7 +50,7 @@ public static class Il2Cpp
         string? dlls = null;
         if (job.Wants(Want.Code) || job.Wants(Want.Data))
         {
-            job.Step("Building DLLs for dnSpy and ILSpy");
+            job.Step("Writing the classes as DLLs");
             dlls = Path.GetDirectoryName(job.PathFor("Code/DLLs/x"))!;
             // Without this step the DLLs lack [SerializeField], and settings objects would be read wrongly.
             try { new Cpp2IL.Core.ProcessingLayers.AttributeAnalysisProcessingLayer().Process(Cpp2IlApi.CurrentAppContext!); } catch (Exception e) { job.Failed("attributes", "", e); }
