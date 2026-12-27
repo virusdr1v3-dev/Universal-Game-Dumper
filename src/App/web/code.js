@@ -10,7 +10,7 @@ const WORDS = {
   json: "true false null",
 };
 WORDS.ts = WORDS.js; WORDS.cpp = WORDS.cs + " virtual template typename auto unsigned signed union"; WORDS.rpy = WORDS.py = "and as assert break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield label menu jump call scene show hide define default init python";
-const LANG = { cs: "cs", gd: "gd", gml: "gml", js: "js", mjs: "js", jsx: "js", ts: "ts", lua: "lua", rb: "rb", java: "java", json: "json", cpp: "cpp", h: "cpp", py: "py", rpy: "rpy", shader: "cpp", gdshader: "cpp", glsl: "cpp", hlsl: "cpp" };
+const LANG = { cs: "cs", gd: "gd", gml: "gml", js: "js", mjs: "js", jsx: "js", ts: "ts", lua: "lua", hx: "js", ks: "js", tjs: "js", nut: "js", as: "js", rb: "rb", java: "java", json: "json", cpp: "cpp", h: "cpp", py: "py", rpy: "rpy", shader: "cpp", gdshader: "cpp", glsl: "cpp", hlsl: "cpp" };
 const SETS = Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [k, new Set(v.split(" "))]));
 const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const FLOW = /^(if|else|for|foreach|while|do|switch|case|break|continue|return|try|catch|finally|throw|elif|match|when|yield|await|then|end|elsif|goto|repeat|until|with)$/;

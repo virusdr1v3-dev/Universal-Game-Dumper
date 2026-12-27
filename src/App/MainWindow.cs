@@ -101,7 +101,7 @@ sealed class MainWindow : Form
     object? Add(string path) { path = path.Trim().Trim('"'); if (!_set.Added.Any(p => Same(p, path))) { _set.Added.Add(path); Save(); } return DumpOf(path); }
     object? Forget(string path) { _set.Added.RemoveAll(p => Same(p, path)); Save(); return null; }
 
-    string? PickExe() => PickFile("Games|*.exe;*.apk;*.xapk;*.apks;*.pck;*.win;*.jar;*.dll;*.love;*.rpa;*.asar;*.vpk;*.pak;*.wad;*.rgss3a;*.rgss2a;*.rgssad;*.rbxl;*.rbxlx;*.rbxm;*.rbxmx;*.swf;*.bsa;*.ba2;*.u;*.upk|All files|*.*");
+    string? PickExe() => PickFile("Games|*.exe;*.apk;*.xapk;*.apks;*.pck;*.win;*.jar;*.dll;*.love;*.rpa;*.asar;*.vpk;*.pak;*.wad;*.rgss3a;*.rgss2a;*.rgssad;*.rbxl;*.rbxlx;*.rbxm;*.rbxmx;*.swf;*.bsa;*.ba2;*.u;*.upk;*.ccn;*.arcd;*.xp3;*.car;*.hl;*.dat;*.ldb;*.sb3|All files|*.*");
     string? PickFile(string filter) { using var d = new OpenFileDialog { Filter = filter, Title = "Choose a file", DereferenceLinks = true }; return d.ShowDialog(this) == DialogResult.OK ? d.FileName : null; }
     string? PickFolder(string title, string? at) { using var d = new FolderBrowserDialog { Description = title, UseDescriptionForTitle = true, InitialDirectory = at ?? "" }; return d.ShowDialog(this) == DialogResult.OK ? d.SelectedPath : null; }
     object? PickOut() { if (PickFolder("Choose where dumps are saved", OutRoot()) is not { } p) return null; _set.Out = p; Save(); return new { path = p, free = Free(p) }; }
