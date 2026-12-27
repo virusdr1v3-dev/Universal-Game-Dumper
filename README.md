@@ -63,6 +63,24 @@ Sprites that were packed tightly can show slivers of their neighbours at the edg
 
 It doesn't get past encryption or anti-cheat: protected code is reported as unreadable.
 
+## When to use the slower options
+
+Two options are off at first, because most dumps don't need them.
+
+**Sprites** (Unity) cuts every small picture out of the big sheets that games pack them into.
+
+- Turn it on for 2D games when you want single pictures: a character's animation frames, items, icons, buttons.
+- Leave it off when the whole sheets are enough. **Images** saves those anyway.
+- A big 2D game can give tens of thousands of files, which takes minutes and a lot of disk space.
+- Other engines don't have this option. Where their sheets can be cut, **Images** does it.
+
+**Machine code as C** (needs Ghidra) shows what the functions of a compiled program do.
+
+- Turn it on when you need to know *how* something works, such as how damage is worked out, and the game is Unity IL2CPP or has its own C++ engine.
+- Leave it off when names are enough. For Unity IL2CPP, **Code** already lists every class, field and method with its address, which is usually what a mod needs.
+- It isn't offered when the dump already has readable source, as with Unity Mono, and it's switched off for programs whose code is encrypted.
+- It takes from minutes to hours: about 15 minutes for Among Us and 24 for Geometry Dash on one PC. The result is worked out from machine code, so it's there to be read, not compiled.
+
 ## Build it yourself
 
 With the .NET 10 SDK, from this folder:
