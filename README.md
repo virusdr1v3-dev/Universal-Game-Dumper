@@ -6,7 +6,7 @@ Every dump ends with a report: which engine it is and how that was recognised, w
 
 ## Download
 
-Get `Game-Dumper-3.1-Setup.exe` from **[Releases](https://github.com/virusdr1v3-dev/Universal-Game-Dumper/releases/latest)** and run it. It needs 64-bit Windows 10 or 11.
+Get `Game-Dumper-3.2-Setup.exe` from **[Releases](https://github.com/virusdr1v3-dev/Universal-Game-Dumper/releases/latest)** and run it. It needs 64-bit Windows 10 or 11.
 
 The setup asks where the program goes and where your dumps go, then brings what is missing. What you already have is left alone.
 
@@ -88,6 +88,12 @@ Two options are off at first, because most dumps don't need them.
 - It isn't offered when the dump already has readable source, as with Unity Mono, and it's switched off for programs whose code is encrypted.
 - It takes from minutes to hours: about 15 minutes for Among Us and 24 for Geometry Dash on one PC. The result is worked out from machine code, so it's there to be read, not compiled.
 
+## When a dump is interrupted
+
+Closing the window during a dump asks whether to stop it or let it go on. It doesn't need the window, and opening Game Dumper again shows how far it is.
+
+A dump that was cut off (stopped, a crash, the PC switched off) shows **Not finished** with a **Continue** button. Finished parts are kept, and so are functions already turned into C. Any other part it was working on starts again. If the game was updated since, the dump has to start over.
+
 ## Build it yourself
 
 With the .NET 10 SDK, from this folder:
@@ -106,7 +112,7 @@ dotnet build src/Setup -c Release -o out
 dotnet build src/Setup -c Release -o out -p:App=<full path of the zip> -p:Remover=<full path of out/Uninstall.exe>
 ```
 
-For scripts: `Game-Dumper-3.1-Setup.exe --silent --dir D --dumps D --extras all`, where `all` can be `none` or a list such as `java,ghidra`.
+For scripts: `Game-Dumper-3.2-Setup.exe --silent --dir D --dumps D --extras all`, where `all` can be `none` or a list such as `java,ghidra`.
 
 | Folder | What it is |
 |---|---|

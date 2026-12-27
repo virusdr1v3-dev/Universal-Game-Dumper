@@ -54,26 +54,69 @@ public sealed class Job(string outDir, Want want, string? key, string? mappings,
     public void Fact(string name, string value) { lock (Facts) if (!Facts.Any(f => f.Name == name)) Facts.Add(new(name, value)); }
 
     /// Runs one part. A part that fails is written down and the others still run.
-    public bool Stage(string name, Want need, Action work, string empty = "Nothing of this kind was found")
+    public bool Stage(string name, Want need, Action work, string empty = "Nothing of this kind was found", bool inPlace = false)
     {
         if (need != Want.None && !Wants(need)) { if ((Offered & need) != 0) Stages.Add(new(name, "off", "Not chosen", 0)); return false; }
+        if (_replay.TryDequeue(out var was)) { if (was.Name != name) throw new DumpException(Changed); Close(was); return was.State == "done"; }
+        if (inPlace) { _inPlace = name; Book(false); }
         var before = new Dictionary<string, long>(Counts); long bad = FailedCounts.Values.Sum(); var t = Stopwatch.StartNew();
         string Made() => string.Join(", ", Counts.OrderByDescending(c => c.Value).Select(c => (c.Key, n: c.Value - before.GetValueOrDefault(c.Key))).Where(c => c.n > 0).Take(6).Select(c => $"{c.n:n0} {One(c.Key, c.n)}"));
         try
         {
             work(); long lost = FailedCounts.Values.Sum() - bad; var made = Made(); var why = _skip; _skip = null;
-            if (made.Length == 0 && why != null) Stages.Add(new(name, "skipped", why, t.Elapsed.TotalSeconds));
-            else if (made.Length == 0 && lost > 0) Stages.Add(new(name, "failed", $"{lost:n0} couldn't be read, nothing could", t.Elapsed.TotalSeconds));
-            else Stages.Add(new(name, lost > 0 || why != null ? "partly" : "done", (made.Length > 0 ? made : empty) + (lost > 0 ? $". {lost:n0} couldn't be read" : "") + (why != null ? ". " + why : ""), t.Elapsed.TotalSeconds));
-            return lost == 0;
+            if (made.Length == 0 && why != null) Close(new(name, "skipped", why, t.Elapsed.TotalSeconds));
+            else if (made.Length == 0 && lost > 0) Close(new(name, "failed", $"{lost:n0} couldn't be read, nothing could", t.Elapsed.TotalSeconds));
+            else Close(new(name, lost > 0 || why != null ? "partly" : "done", (made.Length > 0 ? made : empty) + (lost > 0 ? $". {lost:n0} couldn't be read" : "") + (why != null ? ". " + why : ""), t.Elapsed.TotalSeconds));
+            Book(true); return lost == 0;
         }
         catch (Exception e) when (e is not OutOfMemoryException && !(e is IOException && (e.HResult & 0xFFFF) is 0x70 or 0x27))
         {
             _skip = null; var why = e; while (why.InnerException != null) why = why.InnerException;
             var say = why is DumpException ? why.Message : $"Stopped by an error: {why.Message}"; var made = Made();
             if (why is DumpException) Note(why.Message); else { Failed(name, "", why); Note($"{name} stopped by an error. The rest was still done."); }
-            Stages.Add(new(name, made.Length > 0 ? "partly" : "failed", (made.Length > 0 ? made + ". " : "") + say, t.Elapsed.TotalSeconds)); return false;
+            Close(new(name, made.Length > 0 ? "partly" : "failed", (made.Length > 0 ? made + ". " : "") + say, t.Elapsed.TotalSeconds)); Book(true); return false;
         }
+    }
+    void Close(StageResult r) { Stages.Add(r); emit(new { t = "stage", name = r.Name, state = r.State, detail = r.Detail }); }
+
+    // ---- going on after an interruption ----------------------------------------------------
+    // After each finished part, everything known so far is written down beside the dump. A dump that was cut off reads it,
+    // removes what the unfinished part had written, and starts with that part.
+
+    const int Format = 1; const string Changed = "This dump can't be continued, because the game or Game Dumper changed since it began. Start it over.";
+    sealed class Saved
+    {
+        public int Format { get; set; } public string Game { get; set; } = ""; public Want Want { get; set; } public double Seconds { get; set; } public string? InPlace { get; set; } public int Logged { get; set; } public long LogSize { get; set; }
+        public List<StageResult> Stages { get; set; } = []; public Dictionary<string, long> Counts { get; set; } = []; public Dictionary<string, long> Failed { get; set; } = []; public List<string> Notes { get; set; } = []; public List<Fact> Facts { get; set; } = []; public Dictionary<string, string> Values { get; set; } = [];
+    }
+    readonly Queue<StageResult> _replay = new(); string? _book, _inPlace; string _game = ""; readonly Stopwatch _clock = Stopwatch.StartNew(); double _earlier;
+    /// Small things that one part finds out and a later one needs.
+    public readonly ConcurrentDictionary<string, string> Values = new();
+    public double Seconds => _earlier + _clock.Elapsed.TotalSeconds;
+    /// Like Temp, but still there when an interrupted dump goes on.
+    public string Keep(string kind) { var d = Path.Combine(Out + ".temp", "keep-" + kind); Directory.CreateDirectory(d); return d; }
+
+    /// Turns the record on. "game" says exactly which files are being read, so that an updated game isn't mixed with the old one.
+    public void OpenBook(string game)
+    {
+        var temp = Out + ".temp"; _book = Path.Combine(temp, "ledger.json"); _game = game;
+        if (!File.Exists(_book)) { if (Directory.Exists(Out)) Directory.Delete(Out, true); Drop(temp); Directory.CreateDirectory(Out); Directory.CreateDirectory(temp); Book(true); return; }
+        var s = JsonSerializer.Deserialize<Saved>(File.ReadAllText(_book))!; if (s.Format != Format || s.Game != game || s.Want != Want) throw new DumpException(Changed);
+        foreach (var d in Directory.GetDirectories(temp)) if (!Path.GetFileName(d).StartsWith("keep-")) Drop(d);
+        var known = File.ReadAllLines(Path.Combine(temp, "files.txt")).ToHashSet(StringComparer.OrdinalIgnoreCase); Directory.CreateDirectory(Out);
+        // A part that replaces files as it goes can't be undone; it simply goes on with those that are left.
+        if (s.InPlace == null) foreach (var f in Directory.EnumerateFiles(Out, "*", SearchOption.AllDirectories).ToList()) if (!known.Contains(Path.GetRelativePath(Out, f)) && Path.GetRelativePath(Out, f) != "problems.txt") File.Delete(f);
+        foreach (var d in Directory.EnumerateDirectories(Out, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length).ToList()) if (!Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
+        var log = Path.Combine(Out, "problems.txt"); if (File.Exists(log)) { if (s.LogSize == 0) File.Delete(log); else using (var f = new FileStream(log, FileMode.Open)) if (f.Length > s.LogSize) f.SetLength(s.LogSize); }
+        foreach (var f in known) _taken.TryAdd(f, 0); foreach (var (k, v) in s.Counts) Counts[k] = v; foreach (var (k, v) in s.Failed) _failed[k] = v; foreach (var (k, v) in s.Values) Values[k] = v; Facts.AddRange(s.Facts); _logged = s.Logged; _earlier = s.Seconds;
+        foreach (var n in s.Notes) Note(n); foreach (var r in s.Stages.Where(r => r.State != "off")) _replay.Enqueue(r);
+    }
+    void Book(bool files)
+    {
+        if (_book == null) return; if (files) _inPlace = null; long size; lock (_logLock) size = _log?.BaseStream.Length ?? (File.Exists(Path.Combine(Out, "problems.txt")) ? new FileInfo(Path.Combine(Out, "problems.txt")).Length : 0);
+        void Put(string f, string text) { File.WriteAllText(f + ".new", text); File.Move(f + ".new", f, true); }
+        if (files) Put(Path.Combine(Path.GetDirectoryName(_book)!, "files.txt"), string.Join("\n", Directory.EnumerateFiles(Out, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(Out, f))));
+        Put(_book, JsonSerializer.Serialize(new Saved { Format = Format, Game = _game, Want = Want, Seconds = Seconds, InPlace = _inPlace, Logged = _logged, LogSize = size, Stages = Stages, Counts = new(Counts), Failed = new(_failed), Notes = [.. Notes], Facts = Facts, Values = new(Values) }, Json));
     }
     /// "1 image", "2 images"
     public static string One(string what, long n) => what.EndsWith(" it uses") || what.EndsWith(" it offers") ? n == 1 ? what.Replace("functions", "function") : what : n != 1 || !what.EndsWith('s') ? what : what.EndsWith("sses") ? what[..^2] : what.EndsWith("ries") ? what[..^3] + "y" : what[..^1];
@@ -103,7 +146,7 @@ public sealed class Job(string outDir, Want want, string? key, string? mappings,
         lock (_logLock)
         {
             if (++_logged > MaxLogged) return;
-            _log ??= new StreamWriter(Path.Combine(Directory.CreateDirectory(Out).FullName, "problems.txt")) { AutoFlush = true };
+            _log ??= new StreamWriter(Path.Combine(Directory.CreateDirectory(Out).FullName, "problems.txt"), _book != null) { AutoFlush = true };
             _log.WriteLine($"[{kind}] {item}{(e == null ? "" : ": " + e.GetType().Name + ": " + e.Message.ReplaceLineEndings(" "))}");
             if (_logged == MaxLogged) _log.WriteLine("The rest is left out.");
         }

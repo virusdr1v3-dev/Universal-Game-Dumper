@@ -7,7 +7,7 @@ public static class GhidraRun
     public static void Native(Job job, string binary)
     {
         // Ghidra looks for C++ classes itself, but that takes hours in a big exe. They're read here in a second and handed over.
-        var dir = job.Temp("classes"); try { File.WriteAllLines(Path.Combine(dir, "virtuals.tsv"), GameDumper.Native.Virtuals(binary).Select(v => $"{v.rva:x}\t{v.owner.Replace('\t', ' ')}\t{v.index}")); } catch (Exception e) { job.Failed("class names for Ghidra", "", e); }
+        var dir = job.Keep("classes"); try { File.WriteAllLines(Path.Combine(dir, "virtuals.tsv"), GameDumper.Native.Virtuals(binary).Select(v => $"{v.rva:x}\t{v.owner.Replace('\t', ' ')}\t{v.index}")); } catch (Exception e) { job.Failed("class names for Ghidra", "", e); }
         Go(job, binary, dir, true);
     }
 

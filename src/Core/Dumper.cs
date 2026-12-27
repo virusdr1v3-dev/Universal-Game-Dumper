@@ -6,11 +6,11 @@ namespace GameDumper;
 
 public static class Dumper
 {
-    public static void Run(string path, string outDir, Want want, string? key, string? mappings, Action<object> emit)
+    public static void Run(string path, string outDir, Want want, string? key, string? mappings, Action<object> emit, bool resumable = false)
     {
         var clock = Stopwatch.StartNew(); string? temp = null;
         var g = Detect.Find(path); var job = new Job(outDir, want, key, mappings, emit);
-        Directory.CreateDirectory(job.Out); foreach (var o in g.Options) if (o.Off == null && Enum.TryParse<Want>(o.Id, true, out var w)) job.Offered |= w;
+        if (resumable) job.OpenBook(Mark(path, g)); Directory.CreateDirectory(job.Out); bool keep = resumable; foreach (var o in g.Options) if (o.Off == null && Enum.TryParse<Want>(o.Id, true, out var w)) job.Offered |= w;
         try
         {
             if (Path.GetExtension(path).ToLowerInvariant() is ".apk" or ".xapk" or ".apks" or ".apkm" or ".obb" or ".ipa") { var was = g; (g, temp) = Unpack(job, path, g.Name); if (g.Kind == Kind.Unknown) (g.Engine, g.Evidence, g.Confidence) = (was.Engine, was.Evidence, was.Confidence); else if (g.Evidence.Count == 0) Evidence.Check(g); }
@@ -19,19 +19,22 @@ public static class Dumper
             if (g.Engine == "Unity for the web" && job.FailedCounts.ContainsKey("settings object")) job.Note("Web versions made with older Unity don't say which fields of a settings object are saved, so some of these objects were left out.");
             if (!Directory.EnumerateFileSystemEntries(job.Out).Any(f => Path.GetFileName(f) != "problems.txt")) throw new DumpException(job.Stages.FirstOrDefault(x => x.State is "failed" or "skipped")?.Detail ?? "Nothing was found that could be dumped.");
         }
-        finally { job.CloseLog(); Job.Drop(job.Out + ".temp"); }
+        catch (DumpException) { keep = false; throw; }
+        finally { job.CloseLog(); if (!keep) Job.Drop(job.Out + ".temp"); }
 
         emit(new { t = "step", name = "Writing the report" }); var main = g.Exe ?? (File.Exists(g.Data) && Path.GetExtension(g.Data) is ".dll" or ".so" ? g.Data : null);
         var facts = main != null && File.Exists(main) ? ProgramFacts.Read(main) : []; var parts = Directory.Exists(g.Root) && g.Exe != null ? ProgramFacts.Parts(g.Root) : [];
         long failed = job.FailedCounts.Values.Sum();
         if (failed > 0) job.Note($"{failed:n0} {(failed == 1 ? "item" : "items")} couldn't be read. {(failed == 1 ? "It is" : "They are")} listed in problems.txt.");
-        var sum = new { name = g.Name, engine = g.Engine, version = g.Version, source = path, date = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), seconds = (long)clock.Elapsed.TotalSeconds, counts = job.Counts.OrderByDescending(k => k.Value).ToDictionary(), problems = failed, notes = job.Notes.ToArray(),
+        var sum = new { name = g.Name, engine = g.Engine, version = g.Version, source = path, date = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), seconds = (long)job.Seconds, counts = job.Counts.OrderByDescending(k => k.Value).ToDictionary(), problems = failed, notes = job.Notes.ToArray(),
             confidence = g.Confidence, evidence = g.Evidence, steps = job.Stages.Select(x => new { name = x.Name, state = x.State, detail = x.Detail, seconds = Math.Round(x.Seconds, 1) }).ToArray(),
             program = facts.Concat(job.Facts).Select(f => new[] { f.Name, f.Value }).ToArray(), parts = parts.Select(p => new[] { p.Name, p.Kind, p.File }).ToArray(), tools = Report.Tools() };
         File.WriteAllText(Path.Combine(job.Out, "dump.json"), JsonSerializer.Serialize(sum, Job.Json));
         File.WriteAllText(Path.Combine(job.Out, "report.md"), Report.Markdown(g, job, path, sum.date, sum.seconds, facts.Concat(job.Facts), parts));
-        emit(new { t = "done", summary = sum });
+        Job.Drop(job.Out + ".temp"); emit(new { t = "done", summary = sum });
     }
+    /// Which files a dump reads, with their sizes and dates.
+    static string Mark(string path, Game g) => string.Join("\n", new[] { path, g.Exe, g.Data }.Concat(g.Archives).OfType<string>().Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(f => { var i = new FileInfo(f); return $"{f}|{i.Length}|{i.LastWriteTimeUtc.Ticks}"; }));
 
     static void Stages(Job job, Game g, string path, bool unpacked)
     {
@@ -39,7 +42,7 @@ public static class Dumper
         void Exe() { if (exe) job.Stage("C++ classes, functions and text of the exe", Want.Code, () => Native.Run(job, g.Exe!)); }
         void C() { if (exe) job.Stage("Machine code as C (Ghidra)", Want.C, () => GhidraRun.Native(job, g.Exe!)); }
         void Banks(string root) { if (job.Wants(Want.Audio) && Directory.Exists(root) && SoundBanks.Find(root) is { Count: > 0 } l) job.Stage("Sound banks", Want.Audio, () => SoundBanks.Run(job, root, l, "Audio/Banks/", false)); }
-        void Written() { var a = Path.Combine(job.Out, "Audio"); if (job.Wants(Want.Audio) && Directory.Exists(a) && SoundBanks.Find(a) is { Count: > 0 } l) job.Stage("Sound turned into WAV", Want.Audio, () => SoundBanks.Run(job, a, l, "Audio/", true)); }
+        void Written() { var a = Path.Combine(job.Out, "Audio"); if (job.Wants(Want.Audio) && Directory.Exists(a) && SoundBanks.Find(a) is { Count: > 0 } l) job.Stage("Sound turned into WAV", Want.Audio, () => SoundBanks.Run(job, a, l, "Audio/", true), inPlace: true); }
         switch (g.Kind)
         {
             case Kind.UnityMono:
@@ -47,14 +50,11 @@ public static class Dumper
                 job.Stage("C# source", Want.Code | Want.Libraries, () => { if (managed != null) Managed.Folder(job, managed); else job.Skip("The Managed folder is missing, so there is no code to read."); });
                 job.Stage("Images, sound, models and data", unity, () => Assets(job, g, managed)); Banks(g.Data!); break;
             case Kind.UnityIl2Cpp:
-                string? dlls = null; var tables = job.Wants(Want.C) ? job.Temp("names") : null;
-                try
-                {
-                    if (job.Wants(Want.Code | Want.Data | Want.C)) job.Stage(job.Wants(Want.Code) ? "Classes, methods and DLLs" : "Names and layout of the classes", Want.None, () => dlls = Il2Cpp.Run(job, g.Archives[0], g.Archives[1], g.Version, tables), "Read, for the parts below");
-                    job.Stage("Machine code as C (Ghidra)", Want.C, () => { if (tables != null && File.Exists(Path.Combine(tables, "functions.tsv"))) GhidraRun.Il2Cpp(job, g.Archives[0], tables); else job.Skip("The names of the methods couldn't be read, so there was nothing to turn into C."); });
-                }
-                finally { if (tables != null) Job.Drop(tables); }
-                job.Stage("Images, sound, models and data", unity, () => Assets(job, g, dlls)); if (dlls != null && !job.Wants(Want.Code)) try { Directory.Delete(dlls, true); job.Counts.TryRemove("DLLs", out _); } catch { }
+                string? dlls; var tables = job.Wants(Want.C) ? job.Keep("names") : null;
+                if (job.Wants(Want.Code | Want.Data | Want.C)) job.Stage(job.Wants(Want.Code) ? "Classes, methods and DLLs" : "Names and layout of the classes", Want.None, () => { if (Il2Cpp.Run(job, g.Archives[0], g.Archives[1], g.Version, tables) is { } made) job.Values["dlls"] = Path.GetRelativePath(job.Out, made); }, "Read, for the parts below");
+                dlls = job.Values.TryGetValue("dlls", out var rel) ? Path.Combine(job.Out, rel) : null;
+                job.Stage("Machine code as C (Ghidra)", Want.C, () => { if (tables != null && File.Exists(Path.Combine(tables, "functions.tsv"))) GhidraRun.Il2Cpp(job, g.Archives[0], tables); else job.Skip("The names of the methods couldn't be read, so there was nothing to turn into C."); });
+                job.Stage("Images, sound, models and data", unity, () => Assets(job, g, dlls)); if (dlls != null && !job.Wants(Want.Code)) { job.Counts.TryRemove("DLLs", out _); try { Directory.Delete(dlls, true); } catch { } }
                 Banks(g.Data!); break;
             case Kind.Unreal: job.Stage("Content of the archives", content | Want.Files | Want.Code, () => Unreal.Run(job, g)); Written(); Exe(); C(); break;
             case Kind.OldUnreal: job.Stage("UnrealScript, images, sound and object lists", content | Want.Code, () => OldUnreal.Run(job, g)); Exe(); C(); break;

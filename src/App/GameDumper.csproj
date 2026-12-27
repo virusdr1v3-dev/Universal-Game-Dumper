@@ -12,7 +12,7 @@
     <Nullable>enable</Nullable>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>3.1.0</Version>
+    <Version>3.2.0</Version>
     <Product>Game Dumper</Product>
     <NoWarn>$(NoWarn);NU1901;NU1902;NU1903;NU1510</NoWarn>
     <DebugType>none</DebugType>
