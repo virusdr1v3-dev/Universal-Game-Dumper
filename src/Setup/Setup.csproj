@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- .NET Framework 4.8 is part of Windows 10 and 11, so the installer runs before anything else is there.
+       First the uninstaller, which is the same program with nothing inside, then the setup with both in it:
+         dotnet build -c Release -o out
+         dotnet build -c Release -o out -p:App=release.zip -p:Remover=out/Uninstall.exe -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>Uninstall</AssemblyName>
+    <AssemblyName Condition="'$(App)'!=''">Game Dumper Setup</AssemblyName>
+    <IntermediateOutputPath>obj\$(AssemblyName)\</IntermediateOutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <RootNamespace>GameDumper.Setup</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <ApplicationIcon>..\App\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>3.1.0</Version>
+    <Product>Game Dumper</Product>
+    <AssemblyTitle>$(AssemblyName)</AssemblyTitle>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <DebugType>none</DebugType>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="UIAutomationProvider" />
+    <EmbeddedResource Include="Look.xaml" LogicalName="Look.xaml" />
+    <EmbeddedResource Include="$(App)" LogicalName="app.zip" Condition="'$(App)'!=''" />
+    <EmbeddedResource Include="$(Remover)" LogicalName="Uninstall.exe" Condition="'$(Remover)'!=''" />
+  </ItemGroup>
+
+  <!-- WPF only loads fonts out of a program from this kind of resource. -->
+  <UsingTask TaskName="PackFonts" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup><Fonts ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" /><To ParameterType="System.String" Required="true" /></ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        Directory.CreateDirectory(Path.GetDirectoryName(To));
+        using (var w = new System.Resources.ResourceWriter(To)) foreach (var f in Fonts) w.AddResource("fonts/" + Path.GetFileName(f.ItemSpec).ToLowerInvariant(), new MemoryStream(File.ReadAllBytes(f.ItemSpec)), false);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <ItemGroup><Font Include="fonts\*.ttf" /></ItemGroup>
+  <Target Name="Fonts" BeforeTargets="BeforeBuild;AssignTargetPaths">
+    <PackFonts Fonts="@(Font)" To="$(IntermediateOutputPath)fonts.resources" />
+    <ItemGroup><EmbeddedResource Include="$(IntermediateOutputPath)fonts.resources" LogicalName="$(AssemblyName).g.resources" WithCulture="false" Type="Non-Resx" /></ItemGroup>
+  </Target>
+</Project>

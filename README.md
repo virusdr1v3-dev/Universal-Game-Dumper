@@ -6,18 +6,29 @@ Every dump ends with a report: which engine it is and how that was recognised, w
 
 ## Download
 
-1. Get `Game-Dumper-3.0-win-x64.zip` from **Releases** and unzip it.
-2. Run `Game Dumper.exe`.
+Get `Game-Dumper-3.1-Setup.exe` from **[Releases](https://github.com/virusdr1v3-dev/Universal-Game-Dumper/releases/latest)** and run it. It needs 64-bit Windows 10 or 11.
 
-It needs 64-bit Windows 10 or 11 and the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64). Windows offers the download if it's missing.
+The setup asks where the program goes and where your dumps go, then brings what is missing. What you already have is left alone.
 
-Some parts use programs you install yourself. Without them only those parts are switched off.
+| Extra | Needed for | Download |
+|---|---|---|
+| .NET 10 | Starting the program. Windows asks for permission | 60 MB |
+| WebView2 | The window. Windows 11 has it already | 2 MB |
+| Java 25 (Temurin) | Java, Flash and Android games, ordinary compiled Lua, and Ghidra | 141 MB |
+| Ghidra 12.1 | Machine code as C | 569 MB |
+| Python 3.13 | Compiled Ren'Py scripts | 11 MB |
 
-| Program | Needed for |
-|---|---|
-| [Ghidra](https://github.com/NationalSecurityAgency/ghidra/releases) and Java 21 or later | Machine code as C |
-| Java | Java, Flash and Android games, ordinary compiled Lua |
-| Python 3 | Compiled Ren'Py scripts |
+Untick what you don't need. Without Java, Ghidra or Python only the parts that use them are switched off, and running the setup again adds them later. They come from their makers' own sites and are checked before use. Java, Ghidra and Python go into the program's folder and change nothing else on the PC. If that folder's path has letters like ä or 漢 in it, which Ghidra can't start from, they go into `C:\ProgramData\Game Dumper` instead.
+
+**IDA** is in the list, off by default. Game Dumper doesn't use it, and Hex-Rays only gives it out with an account of your own, so the setup just opens its download page.
+
+**Windows may warn** that the publisher is unknown, because the setup has no paid signature. Choose "More info", then "Run anyway", or build it yourself from the source below.
+
+To remove it, use Windows' list of installed apps. Your dumps stay.
+
+### Without the setup
+
+Unzip `Game-Dumper-3.1-win-x64.zip` and run `Game Dumper.exe`. You need the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64). [Ghidra](https://github.com/NationalSecurityAgency/ghidra/releases), Java 21 or later and Python 3 are found by themselves when they're installed.
 
 ## What it reads
 
@@ -92,11 +103,21 @@ dotnet publish src/Source2 -c Release -r win-x64 --self-contained false -o app/t
 
 Then run `app/Game Dumper.exe`. The release zip holds the same files, moved into `bin` so that only the program is in sight.
 
+The setup is made from that zip:
+
+```
+dotnet build src/Setup -c Release -o out
+dotnet build src/Setup -c Release -o out -p:App=<full path of the zip> -p:Remover=<full path of out/Uninstall.exe>
+```
+
+For scripts: `Game-Dumper-3.1-Setup.exe --silent --dir D --dumps D --extras all`, where `all` can be `none` or a list such as `java,ghidra`.
+
 | Folder | What it is |
 |---|---|
 | `src/App` | The window (WinForms and WebView2; the interface is in `web`) |
 | `src/Core` | Engine detection and all the readers |
 | `src/Source2` | The Source 2 reader, a program of its own |
+| `src/Setup` | The setup and the uninstaller (WPF on the .NET Framework that Windows has) |
 | `src/Cli` | A small command-line runner for tests |
 | `vendor` | Code and tools by others that are shipped with it. `vendor/README.txt` says what was changed and how each was built |
 

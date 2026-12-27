@@ -24,6 +24,18 @@ Game Dumper itself is GPL-3.0. It is built on, and shipped with, the work of oth
 | [Geist](https://github.com/vercel/geist-font) | Fonts | OFL-1.1 |
 | [Lucide](https://github.com/lucide-icons/lucide) | Icons | ISC |
 
+## Fetched by the setup
+
+Not part of this repository or its downloads. The setup gets them from their makers when they are missing.
+
+| Name | Licence |
+|---|---|
+| [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) | MIT, with the .NET Library License for some files |
+| [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2) | Microsoft Software License Terms |
+| [Eclipse Temurin](https://adoptium.net) 25.0.5.1 (Java) | GPL-2.0 with Classpath Exception |
+| [Ghidra](https://github.com/NationalSecurityAgency/ghidra) 12.1.3 | Apache-2.0 |
+| [Python](https://www.python.org) 3.13.11, embeddable package | PSF-2.0 |
+
 ## NuGet packages
 
 | Package | Version | Licence |

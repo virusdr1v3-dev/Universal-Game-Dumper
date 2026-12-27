@@ -14,13 +14,14 @@ public static class GhidraRun
     static void Go(Job job, string binary, string tables, bool analyse)
     {
         var home = Tools.Ghidra ?? throw new DumpException("Ghidra isn't installed.");
-        var temp = job.Temp("ghidra");
-        var dir = Path.GetDirectoryName(job.PathFor("Code/C/x"))!; var tail = new Queue<string>(); long good = -1, bad = 0;
+        var real = job.Temp("ghidra"); var links = new List<string>(); var temp = Plain(real, links); tables = Plain(tables, links);
+        var dir = Path.GetDirectoryName(job.PathFor("Code/C/x"))!; Directory.CreateDirectory(dir); dir = Plain(dir, links); var tail = new Queue<string>(); long good = -1, bad = 0;
         job.Step(analyse ? "Ghidra: reading the program" : "Ghidra: opening the program (no percentage here, it can take a while)");
         try
         {
             var script = Path.Combine(temp, "script"); Directory.CreateDirectory(script);
             foreach (var n in new[] { "DumpC.java", "BeforeDump.java" }) using (var s = typeof(GhidraRun).Assembly.GetManifestResourceStream(n)!) using (var o = File.Create(Path.Combine(script, n))) s.CopyTo(o);
+            if (IsPlain(Path.GetFileName(binary))) binary = Path.Combine(Plain(Path.GetDirectoryName(binary)!, links), Path.GetFileName(binary)); else { var copy = Path.Combine(temp, "program" + Path.GetExtension(binary)); File.Copy(binary, copy); binary = copy; }
             // Leave the PC usable: no more memory than half of it, and little more than what is free now.
             var mem = GC.GetGCMemoryInfo(); double total = mem.TotalAvailableMemoryBytes / 1073741824.0, free = total - mem.MemoryLoadBytes / 1073741824.0; int gb = (int)Math.Clamp(Math.Min(total / 2, free + 1.5), 3, 12), threads = (int)Math.Clamp(free * 2, 1, Job.Threads);
             var args = new List<string> { temp, "p", "-import", binary, "-scriptPath", script, "-postScript", "DumpC.java", tables, dir, "-deleteProject", "-max-cpu", threads.ToString() };
@@ -43,6 +44,29 @@ public static class GhidraRun
             if (good < 0) { foreach (var l in tail) job.Failed("Ghidra", l); throw new DumpException("Ghidra stopped before it was finished." + (tail.Count > 0 ? " Its last message: " + tail.Last() : $" (code {code})")); }
             job.Count("functions as C", good); if (bad > 0) { job.FailedMany("function as C", bad - 1); job.Failed("function as C", $"{bad} of them. Each is marked in its .c file, with the reason"); }
         }
-        finally { Job.Drop(temp); }
+        finally { Job.Drop(real); foreach (var l in links.Concat(links.Select(l => Path.GetDirectoryName(l)!).Distinct()).Concat(links.Select(l => Path.GetDirectoryName(Path.GetDirectoryName(l))!).Distinct()).ToList()) try { Directory.Delete(l); } catch { } } // the folders only when empty
     }
+
+    // Ghidra starts through a batch file, and Java reads its orders in the old Windows encoding: a path with, say, Japanese letters
+    // arrives broken. Such a folder gets a second name in plain letters for as long as Ghidra runs. Windows calls that a junction.
+    static bool IsPlain(string s) => s.All(c => c is >= ' ' and <= '~' and not ('%' or '!'));
+    static string Plain(string folder, List<string> links)
+    {
+        if (!OperatingSystem.IsWindows() || IsPlain(folder)) return folder;
+        var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Game Dumper", "links"); var link = Path.Combine(home, Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            Directory.CreateDirectory(home); foreach (var old in Directory.GetDirectories(home)) if (Directory.GetCreationTimeUtc(old) < DateTime.UtcNow.AddDays(-2)) try { Directory.Delete(old); } catch { }
+            Directory.CreateDirectory(link); Join(link, Path.GetFullPath(folder)); links.Add(link); return link;
+        }
+        catch { try { Directory.Delete(link); } catch { } return folder; }
+    }
+    static void Join(string link, string to)
+    {
+        byte[] full = System.Text.Encoding.Unicode.GetBytes(@"\??\" + to), shown = System.Text.Encoding.Unicode.GetBytes(to); var b = new MemoryStream(); var w = new BinaryWriter(b);
+        w.Write(0xA0000003u); w.Write((ushort)(12 + full.Length + shown.Length)); w.Write((ushort)0); w.Write((ushort)0); w.Write((ushort)full.Length); w.Write((ushort)(full.Length + 2)); w.Write((ushort)shown.Length); w.Write(full); w.Write((ushort)0); w.Write(shown); w.Write((ushort)0);
+        using var h = CreateFileW(link, 0x40000000, 7, 0, 3, 0x02200000, 0); if (h.IsInvalid || !DeviceIoControl(h, 0x900A4, b.ToArray(), (int)b.Length, 0, 0, out _, 0)) throw new IOException("no junction");
+    }
+    [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)] static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, nint sec, uint how, uint flags, nint template);
+    [System.Runtime.InteropServices.DllImport("kernel32", SetLastError = true)] static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, byte[] data, int n, nint outp, int on, out int got, nint o);
 }

@@ -138,9 +138,16 @@ public static class Tools
     public static string Own(string folder, string file) => Path.Combine(AppContext.BaseDirectory, "tools", folder, file);
     static string Exe(string n) => OperatingSystem.IsWindows() ? n + ".exe" : n;
 
+    /// Where the installer put a tool. It leaves an install.json in the program's folder.
+    static string? Placed(string what)
+    {
+        foreach (var d in new[] { AppContext.BaseDirectory, Path.Combine(AppContext.BaseDirectory, "..") }) try { var f = Path.Combine(d, "install.json"); if (File.Exists(f)) return System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(f))?[what]?.GetValue<string>(); } catch { }
+        return null;
+    }
     static string? FindGhidra()
     {
         bool Ok(string? d) => d != null && File.Exists(Path.Combine(d, "support", OperatingSystem.IsWindows() ? "analyzeHeadless.bat" : "analyzeHeadless"));
+        if (Placed("ghidra") is { } g && Ok(g)) return g;
         var env = Environment.GetEnvironmentVariable("GHIDRA_INSTALL_DIR"); if (Ok(env)) return env;
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var roots = new List<string> { home, Path.Combine(home, "Downloads"), Path.Combine(home, "Desktop"), Path.Combine(home, "Documents"), Path.Combine(home, "tools"), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) };
@@ -152,6 +159,7 @@ public static class Tools
     static string? OnPath(string n) => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Where(p => p.Length > 0 && !p.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase)).Select(p => Path.Combine(p.Trim('"'), n)).FirstOrDefault(File.Exists);
     static string? FindJava()
     {
+        if (Placed("java") is { } j && Path.Combine(j, "bin", Exe("java")) is var own && File.Exists(own)) return own;
         var h = Environment.GetEnvironmentVariable("JAVA_HOME"); if (h is { Length: > 0 } && File.Exists(Path.Combine(h, "bin", Exe("java")))) return Path.Combine(h, "bin", Exe("java"));
         if (OnPath(Exe("java")) is { } p) return p; var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         foreach (var v in new[] { "Eclipse Adoptium", "Java", "Microsoft", "Zulu", "BellSoft" }) try { foreach (var d in Directory.EnumerateDirectories(Path.Combine(pf, v)).OrderDescending()) if (File.Exists(Path.Combine(d, "bin", Exe("java")))) return Path.Combine(d, "bin", Exe("java")); } catch { }
@@ -159,7 +167,7 @@ public static class Tools
     }
     static string? FindPython()
     {
-        if (OnPath(Exe("python")) is { } p) return p; if (OnPath(Exe("python3")) is { } q) return q;
+        if (Placed("python") is { } own && File.Exists(own)) return own; if (OnPath(Exe("python")) is { } p) return p; if (OnPath(Exe("python3")) is { } q) return q;
         try { return Directory.EnumerateDirectories(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Python"), "Python3*").OrderDescending().Select(d => Path.Combine(d, "python.exe")).FirstOrDefault(File.Exists); } catch { return null; }
     }
 
