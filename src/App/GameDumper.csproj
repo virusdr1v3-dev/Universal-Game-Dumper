@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <AssemblyName>Game Dumper</AssemblyName>
+    <RootNamespace>GameDumper.App</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Version>2.0.0</Version>
+    <Product>Game Dumper</Product>
+    <NoWarn>$(NoWarn);NU1901;NU1902;NU1903;NU1510</NoWarn>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
+    <ProjectReference Include="..\Core\GameDumper.Core.csproj" />
+    <Content Include="web\**" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\vendor\vineflower.jar" Link="vineflower.jar" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\vendor\ffdec\**" LinkBase="tools\ffdec" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\vendor\vgmstream\**" LinkBase="tools\vgmstream" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\vendor\unrpyc\**" LinkBase="tools\unrpyc" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
