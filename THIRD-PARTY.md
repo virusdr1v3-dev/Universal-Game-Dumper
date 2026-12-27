@@ -12,6 +12,13 @@ Game Dumper itself is GPL-3.0. It is built on, and shipped with, the work of oth
 | [vgmstream](https://github.com/vgmstream/vgmstream) r2168 | Sound banks | ISC, with LGPL libraries |
 | [unrpyc](https://github.com/CensoredUsername/unrpyc) | Ren'Py scripts | MIT |
 | [Vineflower](https://github.com/Vineflower/vineflower) 1.11.2 | Java | Apache-2.0 |
+| [unluac](https://github.com/viruscamp/unluac) 1.2.3.561 (changed) | Compiled Lua | MIT |
+| [LuaJIT Decompiler v2](https://github.com/marsinator358/luajit-decompiler-v2) (changed) | Compiled LuaJIT | MIT |
+| [depyo](https://github.com/skuznetsov/depyo.js) 1.3.0 (changed), with [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | Compiled Python | MIT |
+| [hlbc](https://github.com/Gui-Yom/hlbc) 0.8 (changed) | HashLink | MIT |
+| [liblcf](https://github.com/EasyRPG/liblcf), its lcf2xml tool | RPG Maker 2000 and 2003 | MIT |
+| [dex2jar](https://github.com/pxb1988/dex2jar) 2.4, with [ASM](https://asm.ow2.io) 9.5 | Android code | Apache-2.0, BSD-3-Clause |
+| [libtlg-rs](https://github.com/lifegpc/libtlg-rs), followed in `src/Core/Tlg.cs` | Kirikiri pictures | MIT |
 | [AssetsTools.NET](https://github.com/nesrak1/AssetsTools.NET), type reader in `src/Core/UnityTypes` (changed) | Unity data | MIT |
 | [MonoGame](https://github.com/MonoGame/MonoGame), LZX decoder in `src/Core/Lzx.cs` | `.xnb` files | MS-PL or LGPL-2.1 |
 | [Geist](https://github.com/vercel/geist-font) | Fonts | OFL-1.1 |
@@ -98,3 +105,5 @@ Game Dumper itself is GPL-3.0. It is built on, and shipped with, the work of oth
 | Vortice.SpirvCross | 1.5.4 | MIT |
 | Zlib-ng.NET | 1.2.0 | MIT |
 | ZstdSharp.Port | 0.8.8 | MIT |
+
+The layout of Clickteam's files was learned from [CTFAK](https://github.com/CTFAK/CTFAK2.0) and Anaconda, that of Defold's from [Defold](https://github.com/defold/defold)'s own source. No code of theirs is included.

@@ -40,11 +40,18 @@ public static class ProgramFacts
         foreach (var d in pe.ReadDebugDirectory()) if (d.Type == DebugDirectoryEntryType.CodeView) { try { var p = pe.ReadCodeViewDebugDirectoryData(d).Path; var beside = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileName(p.Replace('\\', '/'))); add("Debug symbols", Path.GetFileName(p.Replace('\\', '/')) + (File.Exists(beside) ? ", present beside the program" : ", not shipped")); } catch { } break; }
         var on = new List<string>(); if ((o.DllCharacteristics & DllCharacteristics.DynamicBase) != 0) on.Add("ASLR"); if ((o.DllCharacteristics & DllCharacteristics.NxCompatible) != 0) on.Add("DEP"); if (((int)o.DllCharacteristics & 0x4000) != 0) on.Add("CFG"); add("Windows protections", on.Count > 0 ? string.Join(", ", on) : "none");
         // Packed or encrypted code looks random: close to 8 bits per byte.
-        var code = h.SectionHeaders.Where(s => (s.SectionCharacteristics & SectionCharacteristics.MemExecute) != 0 && s.SizeOfRawData > 0).OrderByDescending(s => s.SizeOfRawData).FirstOrDefault();
-        if (code.SizeOfRawData > 0) { double e = Entropy(f, code.PointerToRawData, code.SizeOfRawData); add("Code section", $"{code.Name}, {code.SizeOfRawData / 1048576.0:0.0} MB, {(e > 7.2 ? $"looks packed or encrypted ({e:0.0} of 8 bits)" : $"not packed ({e:0.0} of 8 bits)")}"); }
+        if (Code(f, h) is { } c) add("Code section", $"{c.name}, {c.size / 1048576.0:0.0} MB, {(c.bits > 7.2 ? $"looks packed or encrypted ({c.bits:0.0} of 8 bits)" : $"not packed ({c.bits:0.0} of 8 bits)")}");
         add("Protection", Native.Protection(path));
     }
     static string GetMetadataReaderVersion(this PEReader pe) { try { unsafe { var m = pe.GetMetadata(); return new System.Reflection.Metadata.MetadataReader(m.Pointer, m.Length).MetadataVersion; } } catch { return "unknown"; } }
+
+    /// The main code section. A protected program may not mark it as code, so its usual name counts too.
+    static (string name, long size, double bits)? Code(Stream f, PEHeaders h)
+    {
+        var c = h.SectionHeaders.Where(s => s.SizeOfRawData > 0 && (s.Name == ".text" || (s.SectionCharacteristics & (SectionCharacteristics.MemExecute | SectionCharacteristics.ContainsCode)) != 0)).OrderByDescending(s => s.Name == ".text").ThenByDescending(s => s.SizeOfRawData).FirstOrDefault(); return c.SizeOfRawData > 0 ? (c.Name, c.SizeOfRawData, Entropy(f, c.PointerToRawData, c.SizeOfRawData)) : null;
+    }
+    /// True when the program's machine code is stored encrypted, so that there is nothing to read in the file.
+    public static bool Encrypted(string? exe) { if (exe == null) return false; try { using var f = Bin.Open(exe); using var pe = new PEReader(f); return !pe.HasMetadata && Code(f, pe.PEHeaders) is { size: > 1 << 16, bits: > 7.8 }; } catch { return false; } }
 
     static double Entropy(Stream f, long at, long size)
     {
@@ -124,6 +131,9 @@ public static class Tools
     static readonly Lazy<string?> _ghidra = new(FindGhidra), _java = new(FindJava), _python = new(FindPython);
     public static string? Ghidra => _ghidra.Value; public static string? Java => _java.Value; public static string? Python => _python.Value;
     public static string GhidraVersion { get { try { return File.ReadAllLines(Path.Combine(Ghidra!, "Ghidra", "application.properties")).First(l => l.StartsWith("application.version=")).Split('=')[1]; } catch { return ""; } } }
+    /// Old Japanese and Western text, which .NET only knows after being told.
+    public static readonly System.Text.Encoding Japanese = Old(932), Western = Old(1252);
+    static System.Text.Encoding Old(int n) { System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance); return System.Text.Encoding.GetEncoding(n); }
     /// A tool that comes with this program.
     public static string Own(string folder, string file) => Path.Combine(AppContext.BaseDirectory, "tools", folder, file);
     static string Exe(string n) => OperatingSystem.IsWindows() ? n + ".exe" : n;
@@ -156,7 +166,7 @@ public static class Tools
     /// Runs a program and hands every line to the caller. Returns the exit code.
     public static int Run(string exe, IEnumerable<string> args, Action<string> line, string? dir = null, IDictionary<string, string>? env = null)
     {
-        var i = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = dir ?? "" };
+        var i = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, WorkingDirectory = dir ?? "" };
         foreach (var a in args) i.ArgumentList.Add(a); if (env != null) foreach (var (k, v) in env) i.Environment[k] = v;
         using var p = System.Diagnostics.Process.Start(i)!; p.StandardInput.Close(); var gate = new object();
         void On(object _, System.Diagnostics.DataReceivedEventArgs e) { if (e.Data != null) lock (gate) line(e.Data); }

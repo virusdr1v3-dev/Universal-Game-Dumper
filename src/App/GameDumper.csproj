@@ -12,7 +12,7 @@
     <Nullable>enable</Nullable>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>2.0.0</Version>
+    <Version>3.0.0</Version>
     <Product>Game Dumper</Product>
     <NoWarn>$(NoWarn);NU1901;NU1902;NU1903;NU1510</NoWarn>
     <DebugType>none</DebugType>
@@ -27,6 +27,7 @@
     <Content Include="..\..\vendor\vineflower.jar" Link="vineflower.jar" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\vendor\ffdec\**" LinkBase="tools\ffdec" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\vendor\vgmstream\**" LinkBase="tools\vgmstream" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\vendor\tools\**" LinkBase="tools" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\vendor\unrpyc\**" LinkBase="tools\unrpyc" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

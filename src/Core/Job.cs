@@ -7,7 +7,7 @@ namespace GameDumper;
 
 /// What the person can switch on or off. "files" is the untouched content of the game's archives.
 [Flags]
-public enum Want { None = 0, Code = 1, Images = 2, Audio = 4, Models = 8, Data = 16, Files = 32, All = 63, Libraries = 64, C = 128 }
+public enum Want { None = 0, Code = 1, Images = 2, Audio = 4, Models = 8, Data = 16, Files = 32, All = 63, Libraries = 64, C = 128, Sprites = 256 }
 
 /// One run: where things go, what was asked for, and the messages for whoever is watching.
 public sealed class Job(string outDir, Want want, string? key, string? mappings, Action<object> emit)
@@ -76,7 +76,7 @@ public sealed class Job(string outDir, Want want, string? key, string? mappings,
         }
     }
     /// "1 image", "2 images"
-    public static string One(string what, long n) => n != 1 || !what.EndsWith('s') ? what : what.EndsWith("sses") ? what[..^2] : what.EndsWith("ries") ? what[..^3] + "y" : what[..^1];
+    public static string One(string what, long n) => what.EndsWith(" it uses") || what.EndsWith(" it offers") ? n == 1 ? what.Replace("functions", "function") : what : n != 1 || !what.EndsWith('s') ? what : what.EndsWith("sses") ? what[..^2] : what.EndsWith("ries") ? what[..^3] + "y" : what[..^1];
     string? _skip;
     /// Called inside a part that can't (or can't fully) be done, with the reason.
     public void Skip(string why) { _skip = _skip == null ? why : _skip + " " + why; Note(why); }

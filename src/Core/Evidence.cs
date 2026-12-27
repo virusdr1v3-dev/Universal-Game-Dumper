@@ -42,10 +42,19 @@ public static class Evidence
                 case Kind.Bethesda: Sure($"{N(g.Archives[0])} is a Bethesda archive ({(Bin.Head(g.Archives[0], 4).Starts("BTDX") ? "BA2" : "BSA")})"); if (g.Archives.Count > 1) l.Add($"{g.Archives.Count} archives"); break;
                 case Kind.Roblox: Sure(Bin.Head(g.Archives[0], 8).Starts("<roblox!") ? $"{N(g.Archives[0])} is a Roblox file, binary form" : $"{N(g.Archives[0])} is a Roblox file, XML form"); break;
                 case Kind.Flash: Sure($"{N(g.Archives[0])} is a Flash movie, version {Bin.Head(g.Archives[0], 4)[3]}"); break;
-                case Kind.Love: Likely(Path.GetExtension(g.Data) == ".love" ? $"{N(g.Data)} is a LÖVE package" : "love.dll is beside the exe"); break;
+                case Kind.HashLink: if (g.Archives[0].Length > 0) Sure($"{N(g.Archives[0])} is HashLink bytecode, version {Bin.Head(g.Archives[0], 4)[3]}"); if (g.Archives.Count > 1) Sure($"{N(g.Archives[1])} is a Heaps archive"); break;
+                case Kind.Defold: Sure($"game.arci is a Defold archive, version {Defold.Version(Path.Combine(Path.GetDirectoryName(g.Data)!, "game.arci"))}"); break;
+                case Kind.Kirikiri: Sure($"{N(g.Archives[0])} is a Kirikiri archive"); if (g.Archives.Count > 1) l.Add($"{g.Archives.Count} archives"); break;
+                case Kind.Clickteam: Sure($"{N(g.Data)} holds a Clickteam game"); break;
+                case Kind.Solar2D: Sure($"{N(g.Data)} is a Solar2D script archive"); break;
+                case Kind.RpgMaker2000: Sure("RPG_RT.ldb is an RPG Maker database"); l.Add(g.Engine.EndsWith("2003") ? "It has the lists for side-view battles, which only the 2003 version writes" : "It has none of the lists that the 2003 version adds"); break;
+                case Kind.Scratch: Likely($"{N(g.Data)} is a Scratch 3 project"); break;
+                case Kind.Loose: Likely(g.Engine.Contains("OpenFL") ? "Lime, the base of OpenFL, is beside the exe" : "The files of this engine are beside the exe"); break;
+                case Kind.Love: if (Directory.Exists(g.Data)) { Sure("main.lua lies in the app's assets"); break; } Likely(Path.GetExtension(g.Data) == ".love" ? $"{N(g.Data)} is a LÖVE package" : "love.dll is beside the exe"); break;
                 case Kind.DotNet: Sure($"{N(g.Data)} is a .NET program"); if (g.Bundle > 0) l.Add("Its DLLs are packed inside the exe"); if (g.Engine.StartsWith("XNA")) l.Add("Its content is in .xnb files"); else if (g.Engine.Contains('(')) l.Add($"The {g.Engine.Split(' ')[0]} library is there"); break;
                 case Kind.Java: Sure($"{N(g.Data)} is a Java archive"); JavaEngine(g, l); break;
                 case Kind.PyInstaller: Sure($"{N(g.Data)} ends with PyInstaller's marker"); break;
+                case Kind.Native when g.Engine == "Roblox": Sure($"{N(g.Exe)} is Roblox's own program. The games in it live on Roblox's servers, not in its folder"); break;
                 case Kind.Native:
                     if (g.Engine.StartsWith("Cocos2d")) Likely("The Cocos2d-x DLL is beside the exe"); else if (g.Engine.StartsWith("Unity")) Likely("UnityPlayer.dll is there, but the data folder isn't");
                     else if (g.Exe != null && ProgramFacts.EngineInside(g.Exe) is { } e) { g.Engine = e.engine; Likely($"The exe contains the text \"{e.mark}\""); }

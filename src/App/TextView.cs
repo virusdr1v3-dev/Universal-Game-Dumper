@@ -41,7 +41,7 @@ sealed class TextView : IDisposable
     }
     public void Dispose() => _f.Dispose();
 
-    static readonly HashSet<string> TextTypes = new(StringComparer.OrdinalIgnoreCase) { ".cs", ".txt", ".json", ".gd", ".gml", ".js", ".mjs", ".ts", ".jsx", ".html", ".htm", ".css", ".lua", ".rb", ".java", ".cpp", ".h", ".xml", ".ini", ".cfg", ".csv", ".tsv", ".rpy", ".py", ".md", ".yml", ".yaml", ".toml", ".tscn", ".tres", ".godot", ".import", ".remap", ".shader", ".gdshader", ".glsl", ".hlsl", ".vert", ".frag", ".vdf", ".vmt", ".res", ".nut", ".log", ".csproj", ".obj", ".svg", ".properties", ".mf", ".uproject", ".uplugin" };
+    static readonly HashSet<string> TextTypes = new(StringComparer.OrdinalIgnoreCase) { ".cs", ".txt", ".json", ".gd", ".gml", ".js", ".mjs", ".ts", ".jsx", ".html", ".htm", ".css", ".lua", ".rb", ".java", ".cpp", ".h", ".xml", ".ini", ".cfg", ".csv", ".tsv", ".rpy", ".py", ".md", ".yml", ".yaml", ".toml", ".tscn", ".tres", ".godot", ".import", ".remap", ".shader", ".gdshader", ".glsl", ".hlsl", ".vert", ".frag", ".vdf", ".vmt", ".res", ".nut", ".hx", ".ks", ".tjs", ".pyasm", ".atlas", ".fnt", ".plist", ".tmx", ".cdb", ".log", ".csproj", ".obj", ".svg", ".properties", ".mf", ".uproject", ".uplugin" };
     public static bool IsText(string path)
     {
         if (TextTypes.Contains(System.IO.Path.GetExtension(path))) return true;

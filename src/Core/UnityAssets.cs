@@ -76,7 +76,7 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
     void One(AssetsFileInstance inst, string source, long at, long len, long total)
     {
         if (!inst.file.Metadata.TypeTreeEnabled && _am.ClassDatabase == null) { job.Note("This Unity version isn't in the program's list yet, so its content couldn't be read."); return; }
-        var infos = inst.file.AssetInfos; int i = 0;
+        var infos = inst.file.AssetInfos; int i = 0; var cuts = new Dictionary<(AssetsFileInstance, long), List<Cut>>(); var atlases = new Dictionary<(AssetsFileInstance, long), Dictionary<string, (AssetsFileInstance file, AssetTypeValueField data)>>();
         foreach (var info in infos)
         {
             if ((++i & 63) == 0) job.Progress(at + (long)((double)len * i / infos.Count), total);
@@ -86,6 +86,7 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
                 switch (id)
                 {
                     case AssetClassID.Texture2D when job.Wants(Want.Images): Texture(inst, info); break;
+                    case AssetClassID.Sprite when job.Wants(Want.Sprites): Sprite(inst, info, cuts, atlases); break;
                     case AssetClassID.AudioClip when job.Wants(Want.Audio): Audio(inst, info); break;
                     case AssetClassID.Mesh when job.Wants(Want.Models): Mesh(inst, info); break;
                     case AssetClassID.TextAsset when job.Wants(Want.Data): Text(inst, info); break;
@@ -100,6 +101,60 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
                 else job.Failed(id.ToString(), $"{source} #{info.PathId}", e);
             }
         }
+        foreach (var ((file, id), list) in cuts) try { CutAll(file, id, list); } catch (Exception e) { job.Failed("sprite sheet", $"{source} #{id}", e); }
+    }
+
+    // ---- sprites --------------------------------------------------------------------------
+
+    sealed record Cut(string Name, float X, float Y, float W, float H, int Turn);
+
+    /// A sprite is a part of a texture. Where it was put into an atlas, the atlas knows the place.
+    void Sprite(AssetsFileInstance inst, AssetFileInfo info, Dictionary<(AssetsFileInstance, long), List<Cut>> cuts, Dictionary<(AssetsFileInstance, long), Dictionary<string, (AssetsFileInstance, AssetTypeValueField)>> atlases)
+    {
+        var f = _am.GetBaseField(inst, info); var data = f["m_RD"]; var from = inst; if (data.IsDummy) return;
+        var atlas = f["m_SpriteAtlas"]; var key = f["m_RenderDataKey"];
+        if (!atlas.IsDummy && !key.IsDummy && atlas["m_PathID"].AsLong != 0)
+        {
+            // An atlas is large, so each is read once.
+            var at = (atlas["m_FileID"].AsInt == 0 ? inst : _am.GetExtAsset(inst, atlas, true).file, atlas["m_PathID"].AsLong);
+            if (at.Item1 != null)
+            {
+                if (!atlases.TryGetValue(at!, out var map)) { atlases[at!] = map = []; var ext = _am.GetExtAsset(inst, atlas); if (ext.baseField != null) foreach (var p in ext.baseField["m_RenderDataMap"]["Array"].Children) map[Key(p["first"])] = (ext.file, p["second"]); }
+                if (map.TryGetValue(Key(key), out var hit)) (from, data) = hit;
+            }
+        }
+        var tex = data["texture"]; if (tex["m_PathID"].AsLong == 0) return; var file = tex["m_FileID"].AsInt == 0 ? from : _am.GetExtAsset(from, tex, true).file; if (file == null) return;
+        var r = data["textureRect"]; uint set = data["settingsRaw"].IsDummy ? 0 : data["settingsRaw"].AsUInt; var k = (file, tex["m_PathID"].AsLong); if (!cuts.TryGetValue(k, out var l)) cuts[k] = l = [];
+        l.Add(new(Named(f), r["x"].AsFloat, r["y"].AsFloat, r["width"].AsFloat, r["height"].AsFloat, (set & 1) != 0 ? (int)(set >> 2 & 15) : 0));
+    }
+    static string Key(AssetTypeValueField k) { var g = k["first"]; return string.Join('-', g.Children.Select(c => c.Value.AsUInt)) + ":" + k["second"].AsLong; }
+
+    void CutAll(AssetsFileInstance file, long id, List<Cut> list)
+    {
+        var info = file.file.GetAssetInfo(id); if (info == null || info.TypeId != (int)AssetClassID.Texture2D) return; var f = _am.GetBaseField(file, info); var tex = TextureFile.ReadTextureFile(f); int w = tex.m_Width, h = tex.m_Height; if (w <= 0 || h <= 0) return;
+        // A sprite as large as its texture is the texture; that picture is there already.
+        list.RemoveAll(c => c.W >= w - 1 && c.H >= h - 1 || c.W < 1 || c.H < 1); if (list.Count == 0) return;
+        var px = tex.pictureData is { Length: > 0 } ? tex.pictureData : Stream(file, tex.m_StreamData.path, (long)tex.m_StreamData.offset, tex.m_StreamData.size); if (px == null || px.Length == 0) return; var name = Named(f);
+        _work.Add(() =>
+        {
+            try
+            {
+                var raw = tex.DecodeTextureRaw(px); if (raw == null || raw.Length < w * h * 4) return;
+                foreach (var c in list)
+                    try
+                    {
+                        // The rows run from the bottom up here, as they do in Unity.
+                        int x = Math.Max(0, (int)Math.Floor(c.X)), y = Math.Max(0, (int)Math.Floor(c.Y)), x2 = Math.Min(w, (int)Math.Ceiling(c.X + c.W)), y2 = Math.Min(h, (int)Math.Ceiling(c.Y + c.H)); int sw = x2 - x, sh = y2 - y; if (sw <= 0 || sh <= 0) continue; bool side = c.Turn == 4; int ow = side ? sh : sw, oh = side ? sw : sh; var o = new byte[ow * oh * 4];
+                        for (int j = 0; j < oh; j++) for (int i = 0; i < ow; i++)
+                        {
+                            var (sx, sy) = c.Turn switch { 1 => (sw - 1 - i, j), 2 => (i, sh - 1 - j), 3 => (sw - 1 - i, sh - 1 - j), 4 => (sw - 1 - j, i), _ => (i, j) }; int s = ((y + sy) * w + x + sx) * 4, d = (j * ow + i) * 4; o[d] = raw[s]; o[d + 1] = raw[s + 1]; o[d + 2] = raw[s + 2]; o[d + 3] = raw[s + 3];
+                        }
+                        Png.Save(job.PathFor($"Images/Sprites/{name}/{c.Name}.png"), o, ow, oh, true, true); job.Count("sprites");
+                    }
+                    catch (Exception e) { job.Failed("sprite", $"{name}: {c.Name}", e); }
+            }
+            catch (Exception e) { job.Failed("sprite sheet", name, e); }
+        });
     }
 
     static string Named(AssetTypeValueField f) { var n = f["m_Name"]; var s = n.IsDummy ? "" : n.AsString; return string.IsNullOrWhiteSpace(s) ? "unnamed" : s; }

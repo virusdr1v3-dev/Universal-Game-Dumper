@@ -10,7 +10,7 @@ public static class GodotSound
         readonly MemoryStream _s = new(Unpack(b)); string[] _names = []; bool _real64;
         public readonly List<Dictionary<string, object?>> Items = [];
 
-        static byte[] Unpack(byte[] b)
+        internal static byte[] Unpack(byte[] b)
         {
             if (!b.Starts("RSCC")) return b;
             // Compressed in blocks: mode, block size, total size, then the size of each block
@@ -42,7 +42,7 @@ public static class GodotSound
             uint t = _s.U32();
             switch (t)
             {
-                case 1: return null; case 2: return _s.U32() != 0; case 3: return (long)_s.I32(); case 4: if (_real64) return BitConverter.ToDouble(_s.Bytes(8)); return (double)BitConverter.ToSingle(_s.Bytes(4)); case 5 or 44: return t == 5 ? Str() : Name();
+                case 1: return null; case 2: return _s.U32() != 0; case 3: return (long)_s.I32(); case 4: if (_real64) return BitConverter.ToDouble(_s.Bytes(8)); return (double)BitConverter.ToSingle(_s.Bytes(4)); case 5 or 44: return Str();
                 case 40: return _s.I64(); case 41: return BitConverter.ToDouble(_s.Bytes(8));
                 case 24: { uint k = _s.U32(); if (k == 0) return null; if (k == 1) { Str(); Str(); return null; } _s.U32(); return null; }
                 case 26: { uint n = _s.U32() & 0x7FFFFFFF; var d = new List<object?>(); for (int i = 0; i < n * 2; i++) d.Add(Value()); return d; }
@@ -53,6 +53,7 @@ public static class GodotSound
         }
     }
 
+    public static byte[] Unpack(byte[] b) => Res.Unpack(b);
     public static (string ext, byte[] data) Convert(byte[] b, string ext)
     {
         var r = new Res(b).Read(); var main = r.Items[^1]; long L(string k, long d) => main.TryGetValue(k, out var v) && v is long x ? x : d; bool B(string k) => main.TryGetValue(k, out var v) && v is true;

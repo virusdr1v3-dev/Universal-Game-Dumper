@@ -14,7 +14,7 @@ public static class Native
         {
             using var f = Bin.Open(exe); using var pe = new PEReader(f); var s = pe.PEHeaders.SectionHeaders.Select(h => h.Name).ToList();
             bool Has(params string[] n) => s.Any(x => n.Any(y => x.StartsWith(y, StringComparison.OrdinalIgnoreCase)));
-            if (Has(".vmp")) return "VMProtect"; if (Has(".themida", ".winlice")) return "Themida"; if (Has("UPX")) return "UPX"; if (Has(".enigma")) return "Enigma"; if (Has(".aspack", ".adata")) return "ASPack"; if (Has(".bind")) return "SteamStub"; if (Has(".arch") && Has(".srdata", ".xcode", ".xtext")) return "Denuvo"; if (Has(".mpress")) return "MPRESS";
+            if (Has(".byfron")) return "Hyperion (Byfron)"; if (Has(".vmp")) return "VMProtect"; if (Has(".themida", ".winlice")) return "Themida"; if (Has("UPX")) return "UPX"; if (Has(".enigma")) return "Enigma"; if (Has(".aspack", ".adata")) return "ASPack"; if (Has(".bind")) return "SteamStub"; if (Has(".arch") && Has(".srdata", ".xcode", ".xtext")) return "Denuvo"; if (Has(".mpress")) return "MPRESS";
         }
         catch { }
         return null;
@@ -28,6 +28,8 @@ public static class Native
         catch { job.Failed("program", exe); job.Note("The exe couldn't be read as a Windows program."); return; }
         var img = new Image(b, h); var to = "Native/" + Path.GetFileNameWithoutExtension(exe) + "/";
         if (Protection(exe) is { } prot) job.Note($"The exe is protected with {prot}, so class names and text inside it may be missing.");
+
+        if (ProgramFacts.Encrypted(exe)) job.Note("The program's machine code is encrypted in the file and is only unlocked while it runs, so only its outer parts could be read: sections, imports and what text is left open.");
 
         var info = new StringBuilder();
         info.AppendLine($"File        {Path.GetFileName(exe)}").AppendLine($"Machine     {h.CoffHeader.Machine}").AppendLine($"Image base  0x{h.PEHeader.ImageBase:X}").AppendLine($"Entry point 0x{h.PEHeader.AddressOfEntryPoint:X}").AppendLine($"Built       {DateTimeOffset.FromUnixTimeSeconds((uint)h.CoffHeader.TimeDateStamp):yyyy-MM-dd} (as written in the file)").AppendLine().AppendLine("Section       Address     Size        In file");

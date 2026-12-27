@@ -16,7 +16,7 @@ public static class GhidraRun
         var home = Tools.Ghidra ?? throw new DumpException("Ghidra isn't installed.");
         var temp = job.Temp("ghidra");
         var dir = Path.GetDirectoryName(job.PathFor("Code/C/x"))!; var tail = new Queue<string>(); long good = -1, bad = 0;
-        job.Step(analyse ? "Ghidra: reading the program" : "Ghidra: opening the program");
+        job.Step(analyse ? "Ghidra: reading the program" : "Ghidra: opening the program (no percentage here, it can take a while)");
         try
         {
             var script = Path.Combine(temp, "script"); Directory.CreateDirectory(script);

@@ -359,10 +359,17 @@ public static class Packs
             {
                 using var p = new ValvePak.Package(); p.Read(a); var all = p.Entries!.Values.SelectMany(x => x).ToList(); long n = 0;
                 var to = "Files/" + (dirs.Count > 1 ? Path.GetFileNameWithoutExtension(a).Replace("_dir", "") + "/" : "");
-                foreach (var e in all) { job.Progress(++n, all.Count); try { p.ReadEntry(e, out var b, false); job.Write(to + e.GetFullPath(), b, "files"); } catch (Exception x) { job.Failed("file", e.GetFullPath(), x); } }
+                foreach (var e in all) { job.Progress(++n, all.Count); bool vtf = e.TypeName == "vtf" && job.Wants(Want.Images); if (!vtf && !job.Wants(Want.Files)) continue; try { p.ReadEntry(e, out var b, false); if (job.Wants(Want.Files)) job.Write(to + e.GetFullPath(), b, "files"); if (vtf) try { Textures.Read(b).Save(job.PathFor("Images/" + (dirs.Count > 1 ? Path.GetFileNameWithoutExtension(a).Replace("_dir", "") + "/" : "") + Path.ChangeExtension(e.GetFullPath(), ".png"))); job.Count("images"); } catch (Exception x) { job.Failed("image", e.GetFullPath(), x); } } catch (Exception x) { job.Failed("file", e.GetFullPath(), x); } }
             }
             catch (Exception e) { job.Failed("archive", Path.GetFileName(a), e); }
         }
+    }
+
+    /// Source games also keep textures as ordinary files, outside the archives.
+    public static void LooseVtf(Job job, Game g)
+    {
+        var l = Directory.EnumerateFiles(g.Root, "*.vtf", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).ToList(); if (l.Count == 0) return; job.Step("Loose textures"); long n = 0;
+        Parallel.ForEach(l, new ParallelOptions { MaxDegreeOfParallelism = Job.Threads }, f => { var rel = Path.GetRelativePath(g.Root, f); try { Textures.Read(File.ReadAllBytes(f)).Save(job.PathFor("Images/" + Path.ChangeExtension(rel, ".png"))); job.Count("images"); } catch (Exception e) { job.Failed("image", rel, e); } job.Progress(Interlocked.Increment(ref n), l.Count); });
     }
 
     public static void IdTech(Job job, Game g)
@@ -386,19 +393,29 @@ public static class Packs
 
     public static void Love(Job job, Game g)
     {
-        job.Step("Files"); using var s = Bin.Open(g.Data!);
-        try { Zip(job, s, "Files"); } catch (InvalidDataException) { throw new DumpException("The game's files weren't found inside the exe."); }
-        if (Directory.EnumerateFiles(job.Out, "*.lua", SearchOption.AllDirectories).Any(f => Bin.Head(f, 3) is [0x1B, _, _])) job.Note("Some .lua files are compiled, so they aren't readable source.");
+        job.Step("Files"); var temp = job.Temp("love");
+        try
+        {
+            using (var s = Bin.Open(g.Data!)) try { using var z = new ZipArchive(ZipPart(s), ZipArchiveMode.Read, true); long n = 0; foreach (var e in z.Entries) { job.Progress(++n, z.Entries.Count); if (e.FullName.EndsWith('/')) continue; try { var t = Path.Combine(temp, string.Join('/', e.FullName.Split('/').Select(Job.CleanName))); Directory.CreateDirectory(Path.GetDirectoryName(t)!); using var i = e.Open(); using var o = File.Create(t); i.CopyTo(o); } catch (Exception x) { job.Failed("file", e.FullName, x); } } } catch (InvalidDataException) { throw new DumpException("The game's files weren't found inside the exe."); }
+            LoveFolder(job, temp);
+        }
+        finally { Job.Drop(temp); }
     }
+    /// The scripts, readable; the sprites, cut out; and everything as it was.
+    public static void LoveFolder(Job job, string root)
+    {
+        if (job.Wants(Want.Files)) CopyTree(job, root, "Files"); if (job.Wants(Want.Code)) Loose.Run(job, root, Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Where(f => Path.GetExtension(f).ToLowerInvariant() is ".lua" or ".luac" or ".fnl" or ".moon" || Lua.Compiled(Bin.Head(f, 5)) != null && Loose.KindOf(f) == Want.Code).ToList(), "Scripts", null, false); if (job.Wants(Want.Images)) Atlas.Folder(job, root, "Images/Sprites");
+    }
+    /// Sprite sheets of games whose files were just unpacked.
+    public static void Sheets(Job job) { var d = Path.Combine(job.Out, "Files"); if (!Directory.Exists(d)) { job.Skip("This needs the original files, which weren't chosen."); return; } Atlas.Folder(job, d, "Images/Sprites", f => !f.Contains("node_modules")); }
 
     // ---- Java -----------------------------------------------------------------------------
 
     public static void JavaFiles(Job job, Game g) { job.Step("Files"); using var s = Bin.Open(g.Data!); Zip(job, s, "Files", n => !n.EndsWith(".class")); }
 
-    public static void Java(Job job, Game g)
+    public static void Java(Job job, Game g) => JavaSource(job, g.Data!);
+    public static void JavaSource(Job job, string jar)
     {
-        var jar = g.Data!;
-        
         var tool = Path.Combine(AppContext.BaseDirectory, "vineflower.jar"); var java = Tools.Java;
         if (!File.Exists(tool)) { job.Skip("vineflower.jar is missing beside the program, so the code couldn't be turned back into source."); return; }
         if (java == null) { job.Skip("Java isn't installed, so the code couldn't be turned back into source."); return; }
@@ -445,7 +462,31 @@ public static class Packs
             }
             catch (Exception x) { job.Failed("file", e.Item1, x); }
         }
-        job.Note("Python code is compiled (.pyc). Tools such as pycdc turn it back into source.");
+    }
+    // Python's own modules, and packages everybody uses. They are the same in every program.
+    static readonly HashSet<string> PyLibs = new("__future__ _abc _collections_abc _compat_pickle _compression _markupbase _osx_support _py_abc _pydatetime _pydecimal _pyio _pylong _pyrepl _sitebuiltins _strptime _sysconfigdata _threading_local _weakrefset _aix_support _bootsubprocess _colorize _ios_support _opcode_metadata _opcode abc aifc antigravity argparse array ast asynchat asyncio asyncore base64 bdb bisect bz2 cProfile calendar cgi cgitb chunk cmd code codecs codeop collections colorsys compileall compression concurrent configparser contextlib contextvars copy copyreg crypt csv ctypes curses dataclasses datetime dbm decimal difflib dis distutils doctest email encodings ensurepip enum filecmp fileinput fnmatch formatter fractions ftplib functools genericpath getopt getpass gettext glob graphlib gzip hashlib heapq hmac html http idlelib imaplib imghdr imp importlib inspect io ipaddress json keyword lib2to3 linecache locale logging lzma mailbox mailcap mimetypes modulefinder multiprocessing netrc nntplib ntpath nturl2path numbers opcode operator optparse os pathlib pdb pickle pickletools pipes pkgutil platform plistlib poplib posixpath pprint profile pstats pty py_compile pyclbr pydoc pydoc_data queue quopri random re reprlib rlcompleter runpy sched secrets selectors shelve shlex shutil signal site smtpd smtplib sndhdr socket socketserver sqlite3 sre_compile sre_constants sre_parse ssl stat statistics string stringprep struct subprocess sunau symbol symtable sysconfig tabnanny tarfile telnetlib tempfile test textwrap this threading timeit tkinter token tokenize tomllib trace traceback tracemalloc tty turtle turtledemo types typing unittest urllib uu uuid venv warnings wave weakref webbrowser wsgiref xdrlib xml xmlrpc zipapp zipfile zipimport zoneinfo nt annotationlib pygame numpy PIL scipy pandas matplotlib setuptools pkg_resources _distutils_hack pip wheel requests urllib3 certifi charset_normalizer idna cffi pycparser cryptography OpenGL pyglet arcade kivy moderngl glcontext pymunk pytweening win32com win32comext pythoncom pywintypes pywin PyQt5 PyQt6 PySide2 PySide6 cv2 packaging six dateutil pytz yaml attr attrs altgraph jaraco more_itertools importlib_metadata zipp typing_extensions platformdirs panda3d direct ursina psutil jinja2 markupsafe lxml bs4 aiohttp websockets".Split(' '), StringComparer.Ordinal);
+    static bool PyLib(string rel) { var n = rel.StartsWith("modules/") ? rel[8..] : rel; var top = n.Split('/', '.')[0]; return PyLibs.Contains(top) || top.StartsWith("pyi") || top.StartsWith("_pyinstaller") || top == "PyInstaller" || top.StartsWith("struct"); }
+
+    /// Compiled Python back to source, through depyo. The result is there to be read; it isn't exact enough to run.
+    public static void PythonCode(Job job, string root)
+    {
+        var exe = Tools.Own("depyo", OperatingSystem.IsWindows() ? "depyo.exe" : "depyo"); if (!File.Exists(exe)) { job.Skip("The Python reader (depyo) is missing from the program's tools folder."); return; }
+        var all = Directory.Exists(root) ? Directory.EnumerateFiles(root, "*.pyc", SearchOption.AllDirectories).ToList() : []; string Rel(string f) => Path.GetRelativePath(root, f).Replace('\\', '/'); var mine = all.Where(f => job.Wants(Want.Libraries) || !PyLib(Rel(f))).ToList(); long left = all.Count - mine.Count, n = 0, half = 0; if (mine.Count == 0) return; job.Step("Python source"); var temp = job.Temp("python");
+        try
+        {
+            int groups = Math.Min(Job.Threads, Math.Max(1, mine.Count / 4)); Parallel.For(0, groups, k =>
+            {
+                var part = Enumerable.Range(0, mine.Count).Where(i => i % groups == k).ToList(); var list = Path.Combine(temp, k + ".txt"); File.WriteAllLines(list, part.Select(i => mine[i] + "\t" + Path.Combine(temp, i + ".py"))); var state = new Dictionary<int, (string kind, string why)>();
+                Tools.Run(exe, [list], l => { var p = l.Split('\t'); if (p.Length > 1 && int.TryParse(p[1], out var i) && i < part.Count) { state[part[i]] = (p[0], p.Length > 2 ? p[2] : ""); job.Progress(Interlocked.Increment(ref n), mine.Count); } }, temp);
+                foreach (var i in part)
+                {
+                    var rel = Rel(mine[i]); var name = "Code/" + (rel.StartsWith("modules/") ? rel[8..] : rel)[..^1]; var made = Path.Combine(temp, i + ".py"); var (kind, why) = state.GetValueOrDefault(i, ("bad", "the reader gave nothing back")); if (kind == "bad" || !File.Exists(made)) { job.Failed("Python module", $"{rel}: {why}"); continue; }
+                    job.Write(name, File.ReadAllBytes(made), "Python source files"); if (kind == "part") { Interlocked.Increment(ref half); job.Failed("part of a Python module", $"{rel}: {why}. Its exact instructions are in the .pyasm file beside it"); if (File.Exists(made + "asm")) job.Write(name + "asm", File.ReadAllBytes(made + "asm")); }
+                }
+            });
+        }
+        finally { Job.Drop(temp); }
+        job.Note("The Python source is worked out from compiled code. It is good to read, but not exact enough to run as it is."); if (left > 0) job.Note($"{left:n0} modules of Python itself and of well-known packages were kept compiled, not turned into source.");
     }
     static void Pyz(Job job, byte[] b, Func<byte[], byte[]> pyc)
     {

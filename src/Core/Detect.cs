@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace GameDumper;
 
-public enum Kind { Unknown, UnityMono, UnityIl2Cpp, Unreal, Godot, GameMaker, Electron, NwJs, RpgMakerWeb, RpgMakerXp, RenPy, Source, Love, DotNet, Java, PyInstaller, IdTech, Native, Roblox, OldUnreal, Flash, Bethesda, UnityWeb }
+public enum Kind { Unknown, UnityMono, UnityIl2Cpp, Unreal, Godot, GameMaker, Electron, NwJs, RpgMakerWeb, RpgMakerXp, RenPy, Source, Love, DotNet, Java, PyInstaller, IdTech, Native, Roblox, OldUnreal, Flash, Bethesda, UnityWeb, HashLink, Defold, Kirikiri, Clickteam, Solar2D, RpgMaker2000, Scratch, Loose }
 
 /// Off holds the reason when the option can't be used on this PC.
 public sealed record Option(string Id, string Name, string About, bool On, string? Off = null);
@@ -82,12 +82,19 @@ public static class Detect
             case ".vpk": return G(Kind.Source, Source2.Is(path) ? "Source 2" : "Source");
             case ".wad": return G(Kind.IdTech, "id Tech");
             case ".rbxl" or ".rbxm" or ".rbxlx" or ".rbxmx": return Encoding.Latin1.GetString(Bin.Head(path, 1024)).Contains("<roblox") ? G(Kind.Roblox, "Roblox") : throw new DumpException("That isn't a Roblox place or model.");
+            case ".sb3": return G(Kind.Scratch, "Scratch");
+            case ".xp3": return Kirikiri.Is(path) ? G(Kind.Kirikiri, "Kirikiri") : throw new DumpException("That .xp3 file is damaged or protected.");
+            case ".ccn": return Clickteam.Start(path) >= 0 ? G(Kind.Clickteam, "Clickteam Fusion") : throw new DumpException("That .ccn file isn't of a kind this program can read.");
+            case ".car": return Solar2D.Is(path) ? G(Kind.Solar2D, "Solar2D") : throw new DumpException("That .car file isn't a Solar2D game.");
+            case ".arcd" or ".arci" or ".dmanifest": return Defold(root, name = Path.GetFileName(root)) ?? throw new DumpException("The other parts of this Defold game (game.arcd, game.arci, game.dmanifest) aren't beside it.");
+            case ".hl" or ".dat": if (!HashLink.IsCode(path)) { if (ext == ".dat") return null; throw new DumpException("That .hl file isn't a HashLink program."); } var paks = Directory.EnumerateFiles(root, "*.pak").Where(HashLink.IsPak).ToList(); return new Game { Name = name == "hlboot" ? Path.GetFileName(root) : name, Root = root, Kind = Kind.HashLink, Engine = paks.Count > 0 ? "Heaps (HashLink)" : "HashLink (Haxe)", Data = path, Archives = [path, .. paks] };
+            case ".ldb": return Rpg2000(path) is { } r2 ? r2 : throw new DumpException("That .ldb file isn't an RPG Maker database.");
             case ".swf": return IsFlash(path) ? G(Kind.Flash, "Flash") : throw new DumpException("That .swf file is damaged or protected.");
             case ".bsa" or ".ba2": return IsBethesda(path) ? G(Kind.Bethesda, "Creation Engine") : throw new DumpException("That archive's type isn't known.");
             case ".u" or ".upk" or ".utx" or ".uax" or ".unr" or ".usx" or ".umx" or ".ut2": return OldUnreal.Is(path) ? G(Kind.OldUnreal, "Unreal Engine 1 to 3") : throw new DumpException("That isn't an Unreal package.");
             case ".pak" or ".utoc" or ".ucas":
                 var h = Bin.Head(path, 4);
-                if (h.Starts("PACK")) return G(Kind.IdTech, "id Tech");
+                if (h.Starts("PACK")) return G(Kind.IdTech, "id Tech"); if (HashLink.IsPak(path)) return new Game { Name = name, Root = root, Kind = Kind.HashLink, Engine = "Heaps (Haxe)", Data = path, Archives = ["", path] };
                 var up = new DirectoryInfo(root); while (up != null && !up.Name.Equals("Content", StringComparison.OrdinalIgnoreCase)) up = up.Parent;
                 if (up?.Parent != null) return null; // a game folder: scan it
                 return new Game { Name = name, Root = root, Kind = Kind.Unreal, Engine = "Unreal Engine", Data = root, Archives = UnrealArchives(root) };
@@ -174,6 +181,18 @@ public static class Detect
         var beth = files.Where(f => (Ext(f, ".bsa") || Ext(f, ".ba2")) && IsBethesda(f)).ToList();
         if (beth.Count > 0) { game.Kind = Kind.Bethesda; game.Engine = beth.Any(f => Ext(f, ".ba2")) ? "Creation Engine" : "Gamebryo or Creation Engine"; game.Archives = beth; game.Data = root; return game; }
 
+        // Engines whose own files give them away at once
+        if (files.Where(f => Named(f, "game.arcd")).OrderBy(Depth).FirstOrDefault() is { } arcd && Defold(Path.GetDirectoryName(arcd)!, game.Name) is { } df) { df.Exe = exe; df.Root = root; return df; }
+        if (files.Where(f => (Named(f, "hlboot.dat") || Ext(f, ".hl")) && HashLink.IsCode(f)).OrderBy(Depth).FirstOrDefault() is { } hl)
+        { game.Kind = Kind.HashLink; game.Data = hl; game.Archives = [hl, .. files.Where(f => Ext(f, ".pak") && HashLink.IsPak(f))]; game.Engine = game.Archives.Count > 1 ? "Heaps (HashLink)" : "HashLink (Haxe)"; return game; }
+        if (files.Where(f => Ext(f, ".xp3") && Kirikiri.Is(f)).ToList() is { Count: > 0 } xp3) { game.Kind = Kind.Kirikiri; game.Engine = "Kirikiri"; game.Data = root; game.Archives = xp3; return game; }
+        if (files.Where(f => Ext(f, ".car") && Solar2D.Is(f)).OrderBy(Depth).FirstOrDefault() is { } car) { game.Kind = Kind.Solar2D; game.Engine = "Solar2D"; game.Data = car; game.Archives = [car]; return game; }
+        if (files.Where(f => Named(f, "RPG_RT.ldb")).OrderBy(Depth).FirstOrDefault() is { } ldb && Rpg2000(ldb) is { } r2k) { r2k.Name = game.Name; r2k.Exe = exe; r2k.Root = root; return r2k; }
+        if (exe != null && Clickteam.Start(exe) > 0) { game.Kind = Kind.Clickteam; game.Engine = "Clickteam Fusion"; game.Data = exe; game.Archives = [exe]; return game; }
+        if (files.Where(f => Ext(f, ".ccn") && Clickteam.Start(f) >= 0).OrderBy(Depth).FirstOrDefault() is { } ccn) { game.Kind = Kind.Clickteam; game.Engine = "Clickteam Fusion"; game.Data = ccn; game.Archives = [ccn]; return game; }
+        if (First("lime.ndll") != null || First("lime.hdll") != null || files.Any(f => Rel(f).EndsWith("manifest/default.json", StringComparison.OrdinalIgnoreCase)))
+        { game.Kind = Kind.Loose; game.Engine = files.Any(f => Rel(f).Contains("assets/flixel/", StringComparison.OrdinalIgnoreCase)) ? "HaxeFlixel (OpenFL)" : "OpenFL (Haxe)"; game.Data = root; return game; }
+
         // Godot: a .pck beside the exe or inside it
         foreach (var p in ByExt(".pck").Where(f => Depth(f) <= 2)) if (Godot(p, game.Name, root) is { } gd) { gd.Exe = exe; return gd; }
         if (exe != null && Godot(exe, game.Name, root) is { } embedded) { embedded.Exe = exe; return embedded; }
@@ -238,6 +257,7 @@ public static class Detect
 
         if (exe == null) return null;
         game.Kind = Kind.Native; game.Data = root;
+        if (Regex.IsMatch(Path.GetFileName(exe), "^Roblox(Player|Studio)", RegexOptions.IgnoreCase)) { game.Engine = "Roblox"; game.Name = Path.GetFileNameWithoutExtension(exe); return game; }
         game.Engine = First("libcocos2d.dll") != null || files.Any(f => Path.GetFileName(f).StartsWith("cocos2d", StringComparison.OrdinalIgnoreCase)) ? "Cocos2d-x" : First("UnityPlayer.dll") != null ? "Unity, without its data" : "Own engine";
         return game;
     }
@@ -245,6 +265,18 @@ public static class Detect
     static readonly Regex OldPackage = new(@"\.(u|upk|utx|uax|unr|usx|umx|ut2|ukx)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static bool IsFlash(string f) { var h = Bin.Head(f, 4); return h.Length == 4 && (h[0] is (byte)'F' or (byte)'C' or (byte)'Z') && h[1] == 'W' && h[2] == 'S' && h[3] is > 0 and < 60; }
     static bool IsBethesda(string f) { var h = Bin.Head(f, 4); return h.Starts("BSA\0") || h.Starts("BTDX") || h is [0, 1, 0, 0]; }
+
+    static Game? Defold(string dir, string name) => File.Exists(Path.Combine(dir, "game.arcd")) && File.Exists(Path.Combine(dir, "game.arci")) && File.Exists(Path.Combine(dir, "game.dmanifest")) ? new() { Name = name, Root = dir, Kind = Kind.Defold, Engine = "Defold", Data = Path.Combine(dir, "game.arcd"), Archives = [Path.Combine(dir, "game.arcd")] } : null;
+    /// Only the 2003 version writes the lists for its side-view battles into the database.
+    static Game? Rpg2000(string ldb)
+    {
+        try
+        {
+            var b = File.ReadAllBytes(ldb); int p = 0; int Ber() { int v = 0; byte c; do { c = b[p++]; v = v << 7 | c & 127; } while (c >= 128); return v; } int n = Ber(); if (n != 11 || System.Text.Encoding.ASCII.GetString(b, p, n) != "LcfDataBase") return null; p += n; bool side = false; while (p < b.Length) { int id = Ber(); if (id == 0) break; int z = Ber(); if (id is 0x1D or 0x1E) side = true; p += z; }
+            return new() { Name = Path.GetFileName(Path.GetDirectoryName(ldb)!), Root = Path.GetDirectoryName(ldb)!, Kind = Kind.RpgMaker2000, Engine = side ? "RPG Maker 2003" : "RPG Maker 2000", Version = "", Data = ldb, Archives = [ldb] };
+        }
+        catch { return null; }
+    }
 
     static string? MainExe(List<string> files, Func<string, int> depth, string root)
     {
@@ -304,6 +336,7 @@ public static class Detect
         catch { return null; }
     }
 
+    public static Game? Inside(string root) => Scan(root, null);
     static Game Mobile(string path)
     {
         using var z = System.IO.Compression.ZipFile.OpenRead(path);
@@ -318,7 +351,7 @@ public static class Detect
         {
             (g.Kind, g.Engine) = (Kind.Unknown, "Mobile app");
             foreach (var (lib, engine) in new[] { ("libUE4.so", "Unreal Engine 4"), ("libUnreal.so", "Unreal Engine 5"), ("libgodot_android", "Godot"), ("libcocos2d", "Cocos2d-x"), ("libcocos.so", "Cocos Creator"), ("libyoyo.so", "GameMaker"), ("libgdx.so", "LibGDX"), ("libcorona.so", "Solar2D"), ("liblove.so", "LÖVE"), ("libflutter.so", "Flutter") })
-                if (names.FirstOrDefault(n => n.Contains(lib, StringComparison.OrdinalIgnoreCase)) is { } hit) { g.Engine = engine + " for mobile"; g.Evidence.Add($"{hit} is inside. Its files are only unpacked"); break; }
+                if (names.FirstOrDefault(n => n.Contains(lib, StringComparison.OrdinalIgnoreCase)) is { } hit) { g.Engine = engine + " for mobile"; g.Evidence.Add($"{hit} is inside"); break; }
         }
         return g;
     }
@@ -346,37 +379,54 @@ public static class Detect
         Option Data(string about) => new("data", "Game data", about, true);
         Option Files(string about, bool on) => new("files", "Original files", about, on);
         var libs = new Option("libraries", "Engine and library code", "C# source of the DLLs that aren't the game's own. Takes much longer", false);
+        var sprites = new Option("sprites", "Sprites", "Each one cut out of its atlas, PNG. A big 2D game can have tens of thousands", false);
         var ghidra = Tools.Ghidra == null ? "Needs Ghidra, which wasn't found on this PC" : Tools.Java == null ? "Needs Java, which wasn't found on this PC" : null;
         Option C(string about) => new("c", "Machine code as C", about, false, ghidra);
+        bool locked = g.Exe != null && !IsManaged(g.Exe) && ProgramFacts.Encrypted(g.Exe); if (locked) ghidra = $"The code is encrypted{(g.Protection != null ? " by " + g.Protection : "")}, so there is nothing for Ghidra to read";
         var exe = C("Every function of the exe through Ghidra. Can take hours for a big game");
         Option[] Exe() => g.Exe != null && !IsManaged(g.Exe) ? [exe] : [];
+        // A game with its own engine often keeps its content as ordinary files, or its sound in common banks.
+        Option[] Plain()
+        {
+            bool dll = g.Exe?.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) == true; var w = dll ? Want.None : Loose.Kinds(g.Root); bool banks = !dll && Loose.OwnFolder(g.Root) && SoundBanks.Find(g.Root).Count > 0; var l = new List<Option> { Code("C++ classes, functions the exe uses and offers, and its text"), exe };
+            if ((w & Want.Images) != 0) l.Add(Images("The pictures in its folder, unusual kinds as PNG")); if ((w & Want.Audio) != 0 || banks) l.Add(Audio(banks ? "Its sound banks as WAV, and loose sound files" : "The sound files in its folder")); if ((w & Want.Models) != 0) l.Add(new("models", "Models", "The model files in its folder", true)); if ((w & Want.Data) != 0) l.Add(Data("Settings, levels and texts in its folder")); return [.. l];
+        }
         return g.Kind switch
         {
-            Kind.UnityMono => [Code("C# source, one file per class"), libs, Images(), Audio(), new("models", "Models", "OBJ", true), Data("Text, settings and values, as JSON")],
-            Kind.UnityIl2Cpp => [Code("Classes, fields and methods with their addresses, dump.cs and DLLs"), C("What the methods do, one file per class, through Ghidra. Takes minutes to an hour"), Images(), Audio(), new("models", "Models", "OBJ", true), Data("Text, settings and values, as JSON")],
-            Kind.UnityWeb => [Code("Classes, fields and methods, dump.cs and DLLs"), Images(), Audio(), new("models", "Models", "OBJ", true), Data("Text, settings and values, as JSON")],
+            Kind.UnityMono => [Code("C# source, one file per class"), libs, Images(), sprites, Audio(), new("models", "Models", "OBJ", true), Data("Text, settings and values, as JSON")],
+            Kind.UnityIl2Cpp => [Code("Classes, fields and methods with their addresses, dump.cs and DLLs"), C("What the methods do, one file per class, through Ghidra. Takes minutes to an hour"), Images(), sprites, Audio(), new("models", "Models", "OBJ", true), Data("Text, settings and values, as JSON")],
+            Kind.UnityWeb => [Code("Classes, fields and methods, dump.cs and DLLs"), Images(), sprites, Audio(), new("models", "Models", "OBJ", true), Data("Text, settings and values, as JSON")],
             Kind.Unreal => [Code("Blueprints, and C++ class names from the exe"), .. Exe(), Images(), Audio("WAV, or as the game stores it"), new("models", "Models", "glTF, without materials", true), Data("Tables, settings and values, as JSON"), Files("Everything in the .pak files. Can be very large", false)],
-            Kind.Godot => [Code("GDScript source"), Images("PNG and WebP"), Audio("OGG, MP3 and WAV"), Files("Everything in the .pck", true)],
+            Kind.Godot => [Code("GDScript source"), Images("PNG and WebP"), Audio("OGG, MP3 and WAV"), Data("Scenes and resources, as the text files Godot's editor uses"), Files("Everything in the .pck", true)],
             Kind.GameMaker => [Code("GML source"), Images("Sprites and backgrounds, PNG"), Audio(), Data("Text, objects and rooms")],
-            Kind.Electron or Kind.NwJs => [Code("JavaScript, with squeezed scripts laid out to be readable"), Files("The game's whole web folder: scripts, images, sound", true)],
+            Kind.Electron or Kind.NwJs => [Code("JavaScript, with squeezed scripts laid out to be readable"), Images("Sprites, cut out of their sheets"), Files("The game's whole web folder: scripts, images, sound", true)],
             Kind.Roblox => [Code("Luau scripts, in the game's own tree"), Data("Every object and its properties, and links to its assets")],
             Kind.OldUnreal => [Code("UnrealScript source"), Images("PNG. Unreal 1 and 2 only"), Audio(), Data("A list of everything in each package"), .. Exe()],
             Kind.Flash => [Code("ActionScript source"), Images("Pictures, and shapes as SVG"), Audio("MP3 and WAV"), Data("Text and embedded files")],
+            Kind.HashLink => [.. g.Archives[0].Length > 0 ? new[] { Code("Haxe source, one file per class") } : [], .. g.Archives.Count > 1 ? new[] { Images("PNG, also cut out of the sprite sheets"), Audio("OGG, MP3 and WAV"), Data("The game's tables, levels and settings"), Files("Everything in the .pak files", false) } : []],
+            Kind.Defold => [Code("Lua source"), Images("PNG, also cut out of the sprite sheets"), Audio("OGG and WAV"), Data("Settings and texts"), Files("Everything in the archive, in the engine's own form", false)],
+            Kind.Kirikiri => [Code("Scripts, as ordinary text"), Images("PNG, also from the engine's TLG pictures"), Audio("As the game stores it"), Data("Texts and tables"), Files("Everything in the archives", false)],
+            Kind.Clickteam => [Images("PNG, named after the objects that use them"), Audio("WAV, OGG and MP3"), Data("Frames, objects and texts, as JSON"), Files("The engine's DLLs and extensions packed into the exe", false)],
+            Kind.Solar2D => [Code("Lua source"), Images("PNG"), Audio("As the game stores it"), Data("Settings and texts")],
+            Kind.RpgMaker2000 => [Images("PNG, also from the engine's XYZ pictures"), Audio("WAV, MIDI and MP3"), Data("Database and maps, as XML")],
+            Kind.Scratch => [Code("The blocks, written out as text"), Images("Costumes, as SVG and PNG"), Audio("WAV and MP3"), Data("The whole project, as JSON")],
+            Kind.Loose => [Code("Scripts, and what can be read in the exe"), .. Exe(), Images("PNG, also cut out of the sprite sheets"), Audio("As the game stores it"), Data("Levels, settings and texts")],
             Kind.Bethesda => [Files("Everything in the archives", true), Code("C++ class names from the exe", false), .. Exe()],
             Kind.RpgMakerWeb => [Code("JavaScript and plugins"), Images("Decrypted PNG"), Audio("Decrypted OGG and M4A"), Data("Maps, items and events, as JSON")],
             Kind.RpgMakerXp => [Code("Ruby scripts"), Files("Everything in the archive", true)],
             Kind.RenPy => [Code("Ren'Py scripts, also the compiled ones") with { Off = Tools.Python == null ? "Needs Python, which wasn't found on this PC" : null, On = Tools.Python != null }, Files("Everything in the .rpa archives", true)],
             Kind.Source when g.Engine == "Source 2" && Source2.Ready => [Images("PNG"), Audio(), new("models", "Models", "glTF", true), Data("Scripts, settings and maps' data, as text"), Files("Everything in the archives, as it is. Can be very large", false), Code("C++ class names from the exe", false), .. Exe()],
-            Kind.Source or Kind.IdTech => [Files("Everything in the archives", true), Code("C++ class names from the exe", false), .. Exe()],
-            Kind.Love => [Files("Lua source, images and sound", true)],
+            Kind.Source => [Files("Everything in the archives", true), Images("The VTF textures as PNG"), Code("C++ class names from the exe", false), .. Exe()],
+            Kind.IdTech when g.Archives.Any(Doom.Is) => [Images("PNG, with wall textures put together"), Audio("WAV, and the music as MIDI"), Data("Maps and texts"), Files("Every part of the .wad files, as it is", false), Code("C++ class names from the exe", false), .. Exe()],
+            Kind.IdTech => [Files("Everything in the archives", true), Code("C++ class names from the exe", false), .. Exe()],
+            Kind.Love => [Code("Lua source, also from compiled scripts"), Images("Sprites, cut out of their sheets"), Files("Everything: scripts, images and sound", true)],
             Kind.DotNet when Xnb.Any(g.Root) => [Code("C# source, one file per class"), libs, Images("PNG"), Audio("WAV and OGG"), Data("Texts, tables and shaders")],
             Kind.DotNet => [Code("C# source, one file per class"), libs],
-            Kind.Java => [Code("Java source"), Files("Everything else in the .jar", true)],
-            Kind.PyInstaller => [Files("Python modules (compiled) and data", true)],
-            Kind.Unknown => [Files("Everything in the app", true)],
+            Kind.Java => [Code("Java source"), Images("Sprites, cut out of their sheets"), Files("Everything else in the .jar", true)],
+            Kind.PyInstaller => [Code("Python source, as far as it can be turned back"), Files("Compiled modules and data", true)],
+            Kind.Unknown => [Code("Java source of the app, and its scripts"), Images("PNG"), Audio("As the app stores it"), Data("Settings and texts"), Files("Everything in the app", true)],
             _ when g.Engine == "Cocos2d-x" => [Code("C++ classes, functions the exe uses and offers, and its text"), exe, Images("PNG, also cut out of the sprite sheets"), Audio("As the game stores it"), Data("Levels, settings and texts")],
-            _ when g.Kind == Kind.Native && SoundBanks.Find(g.Root).Count > 0 => [Code("C++ classes, functions the exe uses and offers, and its text"), exe, Audio("The game's sound banks, as WAV")],
-            _ => [Code("C++ classes, functions the exe uses and offers, and its text"), exe]
+            _ => [.. Plain()]
         };
     }
 }

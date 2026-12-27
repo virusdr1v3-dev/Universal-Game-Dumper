@@ -49,6 +49,17 @@ public sealed class GodotPack : IDisposable
         catch { s.Dispose(); throw; }
     }
 
+    /// Android versions keep the pack's files as ordinary files. This puts them back into one pack, so that the rest works the same.
+    public static string FromFolder(string dir, string root, string to)
+    {
+        int major = Directory.Exists(Path.Combine(dir, ".godot")) ? 4 : 3, minor = 0, patch = 0;
+        foreach (var so in Directory.EnumerateFiles(root, "libgodot*.so", SearchOption.AllDirectories)) { var t = Encoding.Latin1.GetString(File.ReadAllBytes(so)); var m = System.Text.RegularExpressions.Regex.Match(t, @"\b([34])\.(\d+)(?:\.(\d+))?\.(?:stable|rc\d*|beta\d*)\b"); if (m.Success) { major = int.Parse(m.Groups[1].Value); minor = int.Parse(m.Groups[2].Value); if (m.Groups[3].Success) patch = int.Parse(m.Groups[3].Value); } break; }
+        var files = Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Select(f => (f, n: Encoding.UTF8.GetBytes("res://" + Path.GetRelativePath(dir, f).Replace('\\', '/')), z: new FileInfo(f).Length)).ToList(); long at = 88 + files.Sum(f => 4L + (f.n.Length + 3 & ~3) + 32);
+        using var o = File.Create(to); using var w = new BinaryWriter(o); w.Write(Magic); w.Write(1); w.Write(major); w.Write(minor); w.Write(patch); w.Write(new byte[64]); w.Write(files.Count);
+        foreach (var (f, n, z) in files) { int len = n.Length + 3 & ~3; w.Write(len); w.Write(n); w.Write(new byte[len - n.Length]); w.Write(at); w.Write(z); w.Write(new byte[16]); at += z; }
+        foreach (var (f, _, _) in files) { using var i = File.OpenRead(f); w.Flush(); i.CopyTo(o); } return to;
+    }
+
     static long? Section(Stream s)
     {
         try
@@ -72,7 +83,9 @@ public static class Godot
         var locked = p.Files.Count(f => f.encrypted);
         if (locked > 0) job.Note($"{locked} of {p.Files.Count} files are encrypted and were left out.");
         job.Step("Files, scripts and images");
-        long n = 0;
+        long n = 0; _was = [];
+        // Small text files say which original each converted file was made from.
+        foreach (var (path, off, size, enc) in p.Files) if (!enc && size < 1 << 20 && (path.EndsWith(".import") || path.EndsWith(".remap"))) { p.Stream.Position = off; foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(Encoding.UTF8.GetString(p.Stream.Bytes(size)), "path(?:\\.\\w+)?=\"res://([^\"]+)\"")) _was.TryAdd(m.Groups[1].Value, path[(path.StartsWith("res://") ? 6 : 0)..path.LastIndexOf('.')]); }
         foreach (var (path, off, size, enc) in p.Files)
         {
             job.Progress(++n, p.Files.Count);
@@ -94,6 +107,8 @@ public static class Godot
                     case ".png" or ".webp" or ".jpg" or ".jpeg" or ".svg" when job.Wants(Want.Images): job.Write("Images/" + rel, Read(), "images"); break;
                     case ".ogg" or ".wav" or ".mp3" when job.Wants(Want.Audio): job.Write("Audio/" + rel, Read(), "sounds"); break;
                     case ".oggstr" or ".oggvorbisstr" or ".mp3str" or ".sample" when job.Wants(Want.Audio): Audio(job, rel, ext, Read()); break;
+                    case ".scn" or ".res" when job.Wants(Want.Data): { var t = GodotText.Convert(Read(), out bool scene); var name = _was.TryGetValue(rel, out var w) ? w : rel; job.Write("Data/" + (Path.GetExtension(name).ToLowerInvariant() is ".tscn" or ".tres" or ".scn" or ".res" ? Path.ChangeExtension(name, null) : name) + (scene ? ".tscn" : ".tres"), Encoding.UTF8.GetBytes(t), scene ? "scenes" : "resources"); break; }
+                    case ".tscn" or ".tres" or ".json" or ".csv" or ".cfg" or ".txt" when job.Wants(Want.Data): job.Write("Data/" + rel, Read(), ext == ".tscn" ? "scenes" : ext == ".tres" ? "resources" : "data files"); break;
                     case ".dll" when job.Wants(Want.Code) && !Path.GetFileName(rel).StartsWith("System") && !Path.GetFileName(rel).StartsWith("Godot"): Dll(job, rel, Read()); break;
                 }
             }
@@ -113,6 +128,8 @@ public static class Godot
     }
 
     /// Imported names look like icon.png-0123…cdef.ctex; the part before the hash is the original.
+    static Dictionary<string, string> _was = [];
+    static string Stem(string rel) => _was.TryGetValue(rel, out var w) ? Path.ChangeExtension(w, null) : Path.GetFileNameWithoutExtension(Original(rel));
     static string Original(string rel)
     {
         var name = Path.GetFileName(rel); var m = System.Text.RegularExpressions.Regex.Match(name, @"^(.*)-[0-9a-f]{32}(\.\w+)*$");
@@ -121,7 +138,7 @@ public static class Godot
 
     static void Texture(Job job, string rel, byte[] b)
     {
-        var stem = Path.GetFileNameWithoutExtension(Original(rel));
+        var stem = Stem(rel);
         int at = Find(b, "RIFF"u8), png = Find(b, [0x89, 0x50, 0x4E, 0x47]);
         if (at >= 0 && b.Length > at + 12 && Encoding.ASCII.GetString(b, at + 8, 4) == "WEBP") { int len = BitConverter.ToInt32(b, at + 4) + 8; job.Write($"Images/{stem}.webp", b.AsSpan(at, Math.Min(len, b.Length - at)).ToArray(), "images"); return; }
         if (png >= 0) { int end = Find(b.AsSpan(png), "IEND"u8); job.Write($"Images/{stem}.png", b.AsSpan(png, end < 0 ? b.Length - png : Math.Min(end + 8, b.Length - png)).ToArray(), "images"); return; }
@@ -142,7 +159,7 @@ public static class Godot
 
     static void Audio(Job job, string rel, string ext, byte[] b)
     {
-        var stem = Path.GetFileNameWithoutExtension(Original(rel));
+        var stem = Stem(rel);
         if (ext == ".mp3str") { int i = -1; for (int k = 0; k + 1 < b.Length; k++) if (b[k] == 'I' && b[k + 1] == 'D' && b[k + 2] == '3' || b[k] == 0xFF && (b[k + 1] & 0xE6) == 0xE2) { i = k; break; } if (i >= 0) { job.Write($"Audio/{stem}.mp3", b[i..], "sounds"); return; } }
         var (name, data) = GodotSound.Convert(b, ext);
         job.Write($"Audio/{stem}.{name}", data, "sounds");
