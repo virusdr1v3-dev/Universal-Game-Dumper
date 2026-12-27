@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://app.local; style-src https://app.local 'unsafe-inline'; font-src https://app.local; img-src https://app.local https://dump.local data:; media-src https://dump.local">
+<title>Game Dumper</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<aside aria-label="Games">
+  <div class="field"><i data-i="search"></i><input id="filter" type="text" placeholder="Search games" aria-label="Search games" spellcheck="false"></div>
+  <div id="games" role="listbox" aria-label="Games"></div>
+  <button id="add" class="ghost wide"><i data-i="plus"></i>Add a game</button>
+</aside>
+<main id="main" tabindex="-1"></main>
+<div id="drop" hidden><div><i data-i="folder-open"></i><p>Drop the game's .exe or folder</p></div></div>
+<dialog id="ask"></dialog>
+<div id="live" class="sr" aria-live="polite"></div>
+<script src="icons.js"></script>
+<script src="code.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
