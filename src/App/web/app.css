@@ -114,6 +114,7 @@ main{background:var(--bg);border-left:1px solid var(--line);min-width:0;min-heig
 .top p{font-size:13px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #rep[aria-pressed=true]{color:var(--strong);background:var(--sel)}
 .report{flex:1;min-height:0;overflow-y:auto;padding:24px 28px 40px;user-select:text;outline-offset:-2px!important}
+.page.report{padding:36px 44px}.page.report h2{margin-top:28px}.page.report h2+p{margin-bottom:14px}.page.report .res:last-of-type{border-bottom:1px solid var(--line)}
 .report section{max-width:660px}
 .report section+section{margin-top:32px}
 .report h2{font-size:15px;font-weight:600;color:var(--strong);line-height:1.4;margin-bottom:6px}

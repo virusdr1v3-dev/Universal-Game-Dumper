@@ -31,6 +31,9 @@ const engineOf = g => g.info ? [g.info.engine, g.info.version, g.info.flavour].f
 
 async function start() {
   const s = await ask("start"); games = s.games; out = s.out; free = s.free;
+  const at = p => games.find(g => same(g.path, p));
+  for (const l of s.left) { const g = at(l.path); if (g) g.left = l.left; }
+  if (s.work && at(s.work.path)) { now = at(s.work.path); running = { ...s.work, path: now.path, notes: [], began: Date.now() - s.work.elapsed * 1000 }; }
   list(); view();
   if (s.open) await choose(s.open);
   for (const g of games.slice()) if (!g.info && !g.error) await look(g);
@@ -41,10 +44,10 @@ async function look(g) {
 }
 
 // ---- games on the left -----------------------------------------------------------------
-function status(g) { return running && running.path === g.path ? "loader-circle" : g.dump ? "check" : ""; }
+function status(g) { return running && running.path === g.path ? "loader-circle" : g.left ? "rotate-ccw" : g.dump ? "check" : ""; }
 function inner(g) {
   const st = status(g);
-  return `<span class="pic">${g.info?.icon ? `<img src="${g.info.icon}" alt="">` : icon("gamepad-2")}</span><span><b>${esc(g.name)}</b><span>${esc(engineOf(g)) || "&nbsp;"}</span></span><span class="st">${st ? icon(st, st === "check" ? "" : "spin") + `<span class="sr">${st === "check" ? "dumped" : "being dumped"}</span>` : ""}</span>`;
+  return `<span class="pic">${g.info?.icon ? `<img src="${g.info.icon}" alt="">` : icon("gamepad-2")}</span><span><b>${esc(g.name)}</b><span>${esc(engineOf(g)) || "&nbsp;"}</span></span><span class="st">${st ? icon(st, st === "loader-circle" ? "spin" : "") + `<span class="sr">${{ check: "dumped", "rotate-ccw": "not finished" }[st] ?? "being dumped"}</span>` : ""}</span>`;
 }
 function list() {
   const q = $("#filter").value.trim().toLowerCase(), box = $("#games");
@@ -86,6 +89,7 @@ function view(problem) {
   closeDump();
   if (!now) return empty(problem);
   if (running?.path === now.path) return working();
+  if (now.left) return unfinished(now);
   if (now.dump && !now.again) return dump(now);
   setup(now);
 }
@@ -135,6 +139,29 @@ function setup(g) {
     row(g); view();
   };
 }
+
+/// A dump that was cut off. What is done stays, and the rest can go on from there.
+function unfinished(g) {
+  const l = g.left, c = /^Ghidra: writing C/.test(l.step), pc = l.total ? ` (${Math.floor(100 * l.done / l.total)}%)` : "";
+  main.innerHTML = `<div class="page report">${head(g)}<p class="path">${esc(g.path)}</p>
+    <h2>Not finished</h2><p>It stopped on ${esc(l.when)}. Finished parts are kept. ${c ? "The functions that are already C are kept too." : "The part it was working on starts again."}</p>
+    ${g.fail || l.error ? `<div role="alert">${note(g.fail || l.error, "bad", "triangle-alert")}</div>` : ""}
+    ${l.parts.filter(p => p[1] !== "off").map(p => `<div class="res ${p[1]}">${icon(DONE[p[1]][0])}<div><b>${esc(p[0])}</b><p>${esc(p[2])}</p></div></div>`).join("")}
+    <div class="res">${icon("rotate-ccw")}<div><b>${esc(l.step)}${pc}</b><p>Stopped here</p></div></div>
+    <div class="go row"><button class="main" id="on">Continue</button><button class="ghost" id="over">Start over</button></div>
+    ${running ? note("Another game is being dumped. This one can go on after it.") : ""}</div>`;
+  $("#on").disabled = !!running;
+  $("#on").onclick = async () => {
+    const left = g.left; g.fail = null; g.left = null; running = { path: g.path, step: "Starting", done: 0, total: 0, notes: [], began: Date.now() };
+    try { await ask("continue", { path: g.path }); } catch (e) { running = null; g.left = left; g.fail = e.message; }
+    row(g); view();
+  };
+  $("#over").onclick = async () => {
+    if (!await question("Start over?", "The unfinished files are deleted.", [["Start over", "yes", "main"]])) return;
+    try { await ask("discard", { path: g.path }); g.left = g.fail = null; g.again = !!g.dump; } catch (e) { g.fail = e.message; }
+    row(g); view();
+  };
+}
 async function forget(g) { await ask("forget", { path: g.path }); games = games.filter(x => x !== g); now = null; list(); view(); }
 
 function question(title, text, buttons) {
@@ -161,7 +188,8 @@ function progress() {
 function notes() { const n = $("#ns"); if (n && running) n.innerHTML = running.notes.map(t => note(t)).join(""); }
 
 function onEvent(m) {
-  const g = games.find(x => x.path === m.path);
+  if (m.ev === "closing") return closing();
+  const g = games.find(x => same(x.path, m.path)); if (!g) return;
   if (m.ev === "work") {
     if (!running) return; const w = m.m;
     if (w.t === "step") Object.assign(running, { step: w.name, done: 0, total: 0 }); else if (w.t === "progress") Object.assign(running, { done: w.done, total: w.total }); else if (w.t === "note") { running.notes.push(w.text); if (now === g) notes(); }
@@ -169,8 +197,17 @@ function onEvent(m) {
   }
   running = null; clearInterval(clock);
   if (m.ev === "done") { g.dump = m.dir; g.again = false; say(`${g.name} is dumped.`); }
-  if (m.ev === "failed") { g.fail = m.text; }
+  if (m.ev === "failed") g.fail = m.text;
+  if (m.ev !== "done") g.left = m.left;
   row(g); if (now === g || now && !now.dump) view();
+}
+
+async function closing() {
+  if ($("#ask").open) return;
+  if (!running) return ask("close", { how: "keep" });
+  const g = games.find(x => same(x.path, running.path));
+  const how = await question(`${g?.name ?? "A game"} is still being dumped`, "It can go on without this window. Open Game Dumper again to see how far it is. If you stop it, what is done is kept and you can continue later.", [["Stop", "stop"], ["Keep dumping", "keep", "main"]]);
+  if (how) ask("close", { how });
 }
 
 // ---- a finished dump -------------------------------------------------------------------

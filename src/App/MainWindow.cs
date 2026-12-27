@@ -11,11 +11,11 @@ namespace GameDumper.App;
 sealed class MainWindow : Form
 {
     readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0x18, 0x18, 0x18) };
-    static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameDumper");
+    static readonly string Home = Environment.GetEnvironmentVariable("GAMEDUMPER_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameDumper");
     static readonly string SettingsFile = Path.Combine(Home, "settings.json");
     static readonly JsonSerializerOptions Js = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     readonly string? _open; readonly bool _test; Settings _set = new();
-    Process? _work; bool _stopping; string? _shown; TextView? _text; CancellationTokenSource? _search;
+    Run? _run; bool _stopping; string? _shown; TextView? _text; CancellationTokenSource? _search;
 
     sealed class Settings { public string? Out { get; set; } public List<string> Added { get; set; } = []; public Dictionary<string, string> Dumps { get; set; } = []; public int[]? Window { get; set; } public bool Max { get; set; } }
 
@@ -30,8 +30,8 @@ sealed class MainWindow : Form
         Controls.Add(_web); Load += async (_, _) => await Begin();
         FormClosing += (_, e) =>
         {
-            if (_work is { HasExited: false } && !_test && MessageBox.Show(this, "A dump is still running. Stop it and close?", "Game Dumper", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { e.Cancel = true; return; }
-            Stop(); var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds; _set.Window = [b.X, b.Y, b.Width, b.Height]; _set.Max = WindowState == FormWindowState.Maximized; Save();
+            if (e.CloseReason == CloseReason.UserClosing && !MayClose()) { e.Cancel = true; return; }
+            var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds; _set.Window = [b.X, b.Y, b.Width, b.Height]; _set.Max = WindowState == FormWindowState.Maximized; Save();
         };
     }
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, 4); int c = 0x181818; DwmSetWindowAttribute(Handle, 35, ref c, 4); }
@@ -64,13 +64,13 @@ sealed class MainWindow : Form
         {
             object? r = (string?)m["cmd"] switch
             {
-                "start" => new { @out = OutRoot(), free = Free(OutRoot()), open = _open, games = await Task.Run(Games) },
+                "start" => await Begun(),
                 "detect" => await Task.Run(() => Look(S("path"))),
                 "drop" => e.AdditionalObjects.OfType<CoreWebView2File>().Select(f => f.Path).FirstOrDefault(p => p.Length > 0),
                 "add" => Add(S("path")), "forget" => Forget(S("path")),
                 "pickExe" => PickExe(), "pickFolder" => PickFolder("Choose the game's folder", null), "pickOut" => PickOut(), "pickMap" => PickFile("Mappings (*.usmap)|*.usmap"),
                 "dump" => Dump(S("path"), S("name"), a!["want"]!.AsArray().Select(x => (string)x!).ToArray(), S("key"), S("map"), (bool?)a["keep"] ?? false),
-                "stop" => Stop(), "show" => Show(S("dir"), S("file")),
+                "stop" => Stop(), "close" => CloseNow(S("how") == "stop"), "continue" => Continue(S("path")), "discard" => Discard(S("path")), "show" => Show(S("dir"), S("file")),
                 "openDump" => await Task.Run(() => Summary(S("dir"))), "tree" => await Task.Run(() => Tree(S("dir"), S("sub"))),
                 "text" => await Task.Run(() => OpenText(S("dir"), S("file"))), "lines" => await Task.Run(() => _text?.Read((int)a!["from"]!, Math.Min(2000, (int)a["count"]!))),
                 "find" => await Task.Run(() => _text?.Find(S("q"), (int)a!["from"]!, (bool)a["back"]!)), "search" => await Search(S("dir"), S("q")),
@@ -84,6 +84,11 @@ sealed class MainWindow : Form
 
     // ---- games ---------------------------------------------------------------------------
 
+    async Task<object> Begun()
+    {
+        var (work, left) = _run is { } r ? (Run.Load(r.File) ?? r, []) : Earlier(); if (work != null && _run == null) Follow(work); foreach (var x in left.Append(work)) if (x != null && !Library.Installed().Any(g => Same(g.path, x.Path)) && !_set.Added.Any(p => Same(p, x.Path)) && (File.Exists(x.Path) || Directory.Exists(x.Path))) { _set.Added.Add(x.Path); Save(); }
+        return new { @out = OutRoot(), free = Free(OutRoot()), open = _open, games = await Task.Run(Games), left = left.Select(x => new { path = x.Path, left = Left(x) }).ToList(), work = work == null ? null : new { path = work.Path, step = work.Step, done = work.Done, total = work.Total, elapsed = (long)work.Elapsed } };
+    }
     object Games()
     {
         var found = Library.Installed(); var all = found.Concat(_set.Added.Where(p => (File.Exists(p) || Directory.Exists(p)) && !found.Any(f => Same(f.path, p))).Select(p => (Path.GetFileNameWithoutExtension(p.TrimEnd('\\')), p)));
@@ -115,47 +120,69 @@ sealed class MainWindow : Form
 
     // ---- the work ------------------------------------------------------------------------
 
+    /// The folders where a dump can be going on: the present one, and those of earlier dumps.
+    IEnumerable<string> Roots() => new[] { OutRoot() }.Concat(_set.Dumps.Values.Select(d => Path.GetDirectoryName(d.TrimEnd('\\')) ?? ""));
+    static object Left(Run r) => new { parts = r.Parts, step = r.Step, done = r.Done, total = r.Total, when = r.Seen.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), dir = r.Part, error = r.Error };
+
+    /// What was going on when the window opens: the dump that is still running, those that were cut off, and those that finished meanwhile.
+    (Run? work, List<Run> left) Earlier()
+    {
+        Run? work = null; var left = new List<Run>();
+        foreach (var r in Run.In(Roots()))
+        {
+            if (r.Now == "done") { Finished(r); continue; } if (r.Alive) { if (work == null) work = r; continue; }
+            if (r.Now == "running") r.CutOff(null); if (r.CanGoOn) left.Add(r); else r.Discard();
+        }
+        return (work, left);
+    }
+    void Finished(Run r) { foreach (var k in _set.Dumps.Keys.Where(k => Same(k, r.Path)).ToList()) _set.Dumps.Remove(k); if (File.Exists(Path.Combine(r.Final, "dump.json"))) _set.Dumps[r.Path] = r.Final; Save(); r.Forget(); }
+
     object Dump(string path, string name, string[] want, string key, string map, bool keep)
     {
-        if (_work is { HasExited: false }) throw new DumpException("Another dump is running. Wait for it or stop it first.");
+        if (_run != null) throw new DumpException("Another dump is running. Wait for it or stop it first.");
         if (want.Length == 0) throw new DumpException("Choose at least one thing to dump.");
-        var root = OutRoot(); Directory.CreateDirectory(root); var clean = Job.CleanName(name) is { Length: > 0 } n ? n : "Game"; var final = Path.Combine(root, clean);
-        var old = DumpOf(path);
-        if (old != null && !keep) final = old;
-        else for (int i = 2; Directory.Exists(final); i++) final = Path.Combine(root, $"{clean} {i}");
-        var part = final + ".part"; if (Directory.Exists(part)) Directory.Delete(part, true); Job.Drop(part + ".temp");
+        var root = OutRoot(); Directory.CreateDirectory(root); var clean = Job.CleanName(name) is { Length: > 0 } n ? n : "Game"; var final = Path.Combine(root, clean); var old = DumpOf(path); bool replace = old != null && !keep;
+        bool Taken(string f) => File.Exists(f + Run.End) || Directory.Exists(f + ".part");
+        if (replace && !Taken(old!)) final = old!; else for (int i = 2; Directory.Exists(final) || Taken(final); i++) final = Path.Combine(root, $"{clean} {i}");
         if (_text != null) { _text.Dispose(); _text = null; }
-        var order = Path.Combine(Path.GetTempPath(), $"game-dumper-{Guid.NewGuid():N}.json"); File.WriteAllText(order, JsonSerializer.Serialize(new Program.Order(path, part, want, key, map)));
-        var psi = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8 }; psi.ArgumentList.Add("--work"); psi.ArgumentList.Add(order);
-        _stopping = false; var p = _work = Process.Start(psi)!; var err = new System.Text.StringBuilder(); p.ErrorDataReceived += (_, e) => { if (e.Data != null && err.Length < 8000) err.AppendLine(e.Data); }; p.BeginErrorReadLine();
-        Task.Run(() =>
-        {
-            JsonNode? done = null, fail = null; string? l;
-            while ((l = p.StandardOutput.ReadLine()) != null)
-            {
-                JsonNode? m; try { m = JsonNode.Parse(l); } catch { continue; }
-                if ((string?)m?["t"] == "done") done = m; else if ((string?)m?["t"] == "fail") fail = m; else Send(new { ev = "work", path, m });
-            }
-            p.WaitForExit();
-            try
-            {
-                if (done != null)
-                {
-                    if (Directory.Exists(final) && File.Exists(Path.Combine(final, "dump.json"))) Directory.Delete(final, true);
-                    for (int i = 0; ; i++) try { Directory.Move(part, final); break; } catch (IOException) when (i < 20) { Thread.Sleep(250); }
-                    foreach (var k in _set.Dumps.Keys.Where(k => Same(k, path)).ToList()) _set.Dumps.Remove(k); _set.Dumps[path] = final; Save();
-                    Send(new { ev = "done", path, dir = final }); return;
-                }
-                Job.Drop(part); Job.Drop(part + ".temp");
-                if (_stopping) { Send(new { ev = "stopped", path }); return; }
-                var detail = (string?)fail?["detail"] ?? err.ToString(); if (detail.Length > 0) { Directory.CreateDirectory(Home); File.WriteAllText(Path.Combine(Home, "last error.txt"), $"{DateTime.Now:u} {path}\n{detail}"); }
-                Send(new { ev = "failed", path, text = (string?)fail?["text"] ?? "The dump stopped by itself. The game may need more memory than this PC has free.", detail });
-            }
-            catch (Exception x) { Send(new { ev = "failed", path, text = "The dump is finished, but its folder couldn't be put in place: " + x.Message + " It is in " + part, detail = "" }); }
-        });
-        return final;
+        var r = new Run { Path = path, Name = name, Final = final, Want = want, Key = Run.Lock(key), Map = map.Length > 0 ? map : null, Replace = replace }; r.Start(); Follow(r); return final;
     }
-    object? Stop() { if (_work is { HasExited: false } p) { _stopping = true; try { p.Kill(true); } catch { } } return null; }
+    Run Waiting(string path) => Run.In(Roots()).FirstOrDefault(r => Same(r.Path, path)) ?? throw new DumpException("The unfinished dump isn't there any more.");
+    object? Continue(string path) { if (_run != null) throw new DumpException("Another dump is running. Wait for it or stop it first."); var r = Waiting(path); if (r.Alive) { Follow(r); return null; } if (!r.CanGoOn) throw new DumpException("There is nothing left of this dump to go on with. Start it over."); r.Start(); Follow(r); return null; }
+    object? Discard(string path) { if (_run != null && Same(_run.Path, path)) throw new DumpException("This dump is running. Stop it first."); Waiting(path).Discard(); return null; }
+
+    /// Tells the page what the working process writes down, until it ends.
+    void Follow(Run run)
+    {
+        _run = run; _stopping = false; var file = run.File; var path = run.Path;
+        Task.Run(async () =>
+        {
+            string step = ""; long done = -1, total = -1; int notes = 0, gone = 0; Run r = run;
+            while (!IsDisposed)
+            {
+                await Task.Delay(300); if (Run.Load(file) is { } x) r = x; else if (Run.In([Path.GetDirectoryName(file)!]).FirstOrDefault(q => Same(q.Path, path)) is { } moved) { r = moved; file = r.File; }
+                if (r.Step != step) { step = r.Step; done = total = -1; Send(new { ev = "work", path, m = new { t = "step", name = step } }); } if (r.Done != done || r.Total != total) { done = r.Done; total = r.Total; if (total > 0) Send(new { ev = "work", path, m = new { t = "progress", done, total } }); }
+                for (; notes < r.Notes.Count; notes++) Send(new { ev = "work", path, m = new { t = "note", text = r.Notes[notes] } });
+                if (r.Now == "running" && r.Alive) { gone = 0; continue; } if (r.Now == "running" && ++gone < 4) continue; break;
+            }
+            if (IsDisposed) return; BeginInvoke(() =>
+            {
+                _run = null; if (r.Now == "done") { Finished(r); Send(new { ev = "done", path, dir = r.Final }); return; }
+                var why = r.Now == "running" && !_stopping ? "The dump stopped by itself. The game may need more memory than this PC has free." : null; if (r.Now == "running") r.CutOff(why); var on = r.CanGoOn; var left = on ? Left(r) : null; var error = r.Error; if (r.Detail is { Length: > 0 } d) try { Directory.CreateDirectory(Home); File.WriteAllText(Path.Combine(Home, "last error.txt"), $"{DateTime.Now:u} {path}\n{d}"); } catch { }
+                if (!on) Task.Run(r.Discard); Send(_stopping ? new { ev = "stopped", path, left } : new { ev = "failed", path, text = error, left });
+            });
+        });
+    }
+    object? Stop() { if (_run is { } r) { _stopping = true; r.Stop(); } return null; }
+
+    /// Closing while a dump is running: the page asks what to do with it, because it can go on alone.
+    bool MayClose()
+    {
+        if (_closing || _run == null || _test || _web.CoreWebView2 == null) return true;
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); Send(new { ev = "closing" }); return false;
+    }
+    bool _closing;
+    object? CloseNow(bool stop) { if (stop && _run is { } r) { _stopping = true; r.Stop(); } _closing = true; BeginInvoke(Close); return null; }
 
     // ---- looking at a dump ------------------------------------------------------------------
 
