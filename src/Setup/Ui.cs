@@ -58,11 +58,13 @@ class Frame : Window
         var i = Glyph(Loader, "text"); var r = new RotateTransform(); i.RenderTransform = r; i.RenderTransformOrigin = new Point(.5, .5);
         if (Moves) r.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1)) { RepeatBehavior = RepeatBehavior.Forever }); return i;
     }
-    protected static FrameworkElement Mark(double size)
+    /// The setup's logo: the program's mark, dark on a light tile, as in setup.ico.
+    protected static FrameworkElement Logo(double size) => new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * .22), Background = B("light"), Child = Mark(size * .56), HorizontalAlignment = HorizontalAlignment.Left };
+    static FrameworkElement Mark(double size)
     {
         var g = new GeometryGroup { FillRule = FillRule.Nonzero }; g.Children.Add(Geometry.Parse("M17 8h30a9 9 0 0 1 9 9v13H42a4 4 0 0 0-4 4v4h-4a4 4 0 0 0-4 4v14H17a9 9 0 0 1-9-9V17a9 9 0 0 1 9-9z"));
         foreach (var (x, y, w, h, r) in new[] { (42, 34, 14, 10, 2.5), (34, 42, 5, 14, 2d), (43, 48, 8, 8, 2d) }) g.Children.Add(new RectangleGeometry(new Rect(x, y, w, h), r, r));
-        var c = new Canvas { Width = 64, Height = 64 }; c.Children.Add(new Path { Data = g, Fill = B("strong") }); return new Viewbox { Width = size, Height = size, Child = c };
+        var c = new Canvas { Width = 64, Height = 64 }; c.Children.Add(new Path { Data = g, Fill = B("ink") }); return new Viewbox { Width = size, Height = size, Child = c };
     }
     protected static Grid Cols(params (UIElement e, GridLength w)[] c) { var g = new Grid(); for (int i = 0; i < c.Length; i++) { g.ColumnDefinitions.Add(new() { Width = c[i].w }); Grid.SetColumn(c[i].e, i); g.Children.Add(c[i].e); } return g; }
     protected static Grid Words(string name, string about, UIElement right)
@@ -86,8 +88,8 @@ sealed class SetupWindow : Frame
     public SetupWindow() : base("Game Dumper Setup", 880, 640)
     {
         TaskbarItemInfo = new TaskbarItemInfo();
-        var name = Stack(T("Game Dumper", "strong", 15, FontWeights.SemiBold), T("Version " + Installer.Version, "dim", 12)); name.Margin = new Thickness(12, 0, 0, 0); name.VerticalAlignment = VerticalAlignment.Center;
-        var top = Cols((Mark(32), GridLength.Auto), (name, new GridLength(1, GridUnitType.Star))); top.Margin = new Thickness(10, 12, 0, 24);
+        var name = Stack(T("Game Dumper", "strong", 15, FontWeights.SemiBold), T("Version " + Installer.Version, "dim", 12)); name.Margin = new Thickness(0, 14, 0, 0);
+        var top = Stack(Logo(72), name); top.Margin = new Thickness(12, 14, 0, 24);
         var rail = Stack(top, _steps); rail.Margin = new Thickness(12); var pane = new Border { BorderBrush = B("line"), BorderThickness = new Thickness(1, 0, 0, 0), Child = Main };
         Content = Cols((rail, new GridLength(224)), (pane, new GridLength(1, GridUnitType.Star)));
         Closing += (_, e) => { if (_copying) e.Cancel = true; else if (_stop != null) { e.Cancel = true; AskStop(); } };
@@ -216,13 +218,13 @@ sealed class SetupWindow : Frame
 sealed class RemoveWindow : Frame
 {
     readonly string _dir; bool _busy;
-    public RemoveWindow(string dir) : base("Remove Game Dumper", 600, 500) { _dir = dir; Content = Main; Closing += (_, e) => e.Cancel = _busy; Ask(); }
+    public RemoveWindow(string dir) : base("Remove Game Dumper", 600, 560) { _dir = dir; Content = Main; Closing += (_, e) => e.Cancel = _busy; Ask(); }
     void Ask()
     {
         var r = Record.Read(_dir); var own = Extra.All().Where(x => r?.extras.Contains(x.Id) == true).Select(x => x.Name).ToList();
         var stay = Stack(Row(Glyph(Minus, "dim"), Words("Will be removed", "The program and its shortcuts" + (own.Count > 0 ? ", and what setup fetched for it: " + string.Join(", ", own) : ""), null)), Row(Glyph(Tick, "good"), Words("Will stay", $"Your dumps{(r?.dumps != null ? " in " + r.dumps : "")}, and .NET and WebView2, which other programs use too", null)));
         var set = Choice("Remove my settings too", "The list of games you added and the window's size", "", false); var list = Rows(stay, set); list.Margin = new Thickness(0, 20, 0, 0);
-        Turn(Stack(Head("Remove Game Dumper?", _dir), list)); Buttons(Btn("Cancel", Close), Btn("Remove", () => Go(set.IsChecked == true), true));
+        var logo = Logo(48); logo.Margin = new Thickness(0, 0, 0, 16); Turn(Stack(logo, Head("Remove Game Dumper?", _dir), list)); Buttons(Btn("Cancel", Close), Btn("Remove", () => Go(set.IsChecked == true), true));
     }
     async void Go(bool settings)
     {

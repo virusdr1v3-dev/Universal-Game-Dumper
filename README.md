@@ -6,7 +6,7 @@ Every dump ends with a report: which engine it is and how that was recognised, w
 
 ## Download
 
-Get `Game-Dumper-3.2-Setup.exe` from **[Releases](https://github.com/virusdr1v3-dev/Universal-Game-Dumper/releases/latest)** and run it. It needs 64-bit Windows 10 or 11.
+Get `Game-Dumper-3.2.1-Setup.exe` from **[Releases](https://github.com/virusdr1v3-dev/Universal-Game-Dumper/releases/latest)** and run it. It needs 64-bit Windows 10 or 11.
 
 The setup asks where the program goes and where your dumps go, then brings what is missing. What you already have is left alone.
 
@@ -112,7 +112,7 @@ dotnet build src/Setup -c Release -o out
 dotnet build src/Setup -c Release -o out -p:App=<full path of the zip> -p:Remover=<full path of out/Uninstall.exe>
 ```
 
-For scripts: `Game-Dumper-3.2-Setup.exe --silent --dir D --dumps D --extras all`, where `all` can be `none` or a list such as `java,ghidra`.
+For scripts: `Game-Dumper-3.2.1-Setup.exe --silent --dir D --dumps D --extras all`, where `all` can be `none` or a list such as `java,ghidra`.
 
 | Folder | What it is |
 |---|---|
