@@ -94,6 +94,16 @@ Closing the window during a dump asks whether to stop it or let it go on. It doe
 
 A dump that was cut off (stopped, a crash, the PC switched off) shows **Not finished** with a **Continue** button. Finished parts are kept, and so are functions already turned into C. Any other part it was working on starts again. If the game was updated since, the dump has to start over.
 
+## When something couldn't be read
+
+From version 3.3 on, a dump with entries in `problems.txt` shows an **Apply patches** button. It reads only the affected parts again, from the game's own files, and puts the results into the same dump:
+
+- Functions Ghidra gave up on get up to 15 minutes each instead of 45 seconds.
+- Content is read again with the present version of the program, so fixes in a newer version also help older dumps.
+- Unity objects whose class is missing from the game are kept as bytes in `Data/Unreadable`, with the texts found in them.
+
+What still can't be read stays in `problems.txt` with the reason. If the game was updated after the dump, it has to be dumped again instead.
+
 ## Build it yourself
 
 With the .NET 10 SDK, from this folder:

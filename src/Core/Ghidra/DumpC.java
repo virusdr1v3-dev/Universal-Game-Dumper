@@ -65,7 +65,14 @@ public class DumpC extends GhidraScript {
                 Fn x = new Fn(); x.name = f.getName(); String[] v = virt.get(f.getEntryPoint()); x.owner = v != null ? v[1] : f.getParentNamespace().isGlobal() ? null : f.getParentNamespace().getName(true); chosen.put(f.getEntryPoint(), x);
             }
         }
-        decompile(fm, chosen, same, Paths.get(in, "decompiled.bin"), out, known, a.length > 2 ? Integer.parseInt(a[2]) : 400);
+        Set<Address> only = null;
+        if (Files.exists(Paths.get(in, "only.tsv"))) {
+            only = new HashSet<>(); for (String l : read(in, "only.tsv")) if (!l.isBlank()) only.add(base.add(Long.parseLong(l.trim(), 16)));
+            for (Address at : only) { if (fm.getFunctionAt(at) == null) createFunction(at, null); if (!chosen.containsKey(at)) { Fn x = new Fn(); x.name = "function"; chosen.put(at, x); } }
+            // Some others go along, because the engine's own helpers are recognised by how often they appear.
+            Set<Address> want = only; int[] more = { known ? 800 : 0 }; chosen.keySet().removeIf(at -> !want.contains(at) && more[0]-- <= 0);
+        }
+        decompile(fm, chosen, same, only, Paths.get(in, "decompiled.bin"), out, known, a.length > 2 ? Integer.parseInt(a[2]) : 400);
     }
 
     static boolean isLibrary(Function f) { for (FunctionTag t : f.getTags()) if (t.getName().contains("LIBRARY")) return true; return false; }
@@ -142,13 +149,13 @@ public class DumpC extends GhidraScript {
     static final Pattern LIT = Pattern.compile("StringLiteral_\\d+");
     static final String HEAD = "// C made from machine code by Ghidra. Names, types and texts come from the game's metadata.\n// Code that Unity adds everywhere was taken out: loading of names, class start-up and the garbage collector's marks.\n\n";
 
-    void decompile(FunctionManager fm, Map<Address, Fn> chosen, Map<Address, List<Fn>> same, Path kept, Path out, boolean known, int perFile) throws Exception {
+    void decompile(FunctionManager fm, Map<Address, Fn> chosen, Map<Address, List<Fn>> same, Set<Address> only, Path kept, Path out, boolean known, int perFile) throws Exception {
         List<Function> list = new ArrayList<>(chosen.size()); for (Address at : chosen.keySet()) { Function f = fm.getFunctionAt(at); if (f != null) list.add(f); }
         Map<Address, String> done = new java.util.concurrent.ConcurrentHashMap<>(); AtomicInteger n = new AtomicInteger(), bad = new AtomicInteger(); int total = list.size();
         // What an interrupted run had already turned into C.
         recall(kept, done, bad); list.removeIf(f -> done.containsKey(f.getEntryPoint())); n.set(total - list.size()); say("code", n.get(), total);
         DataOutputStream book = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(kept.toFile(), true), 1 << 16));
-        DecompileConfigurer cfg = d -> { DecompileOptions o = new DecompileOptions(); o.grabFromProgram(currentProgram); o.setMaxPayloadMBytes(64); d.setOptions(o); d.toggleCCode(true); d.toggleSyntaxTree(false); d.setSimplificationStyle("decompile"); };
+        DecompileConfigurer cfg = d -> { DecompileOptions o = new DecompileOptions(); o.grabFromProgram(currentProgram); o.setMaxPayloadMBytes(only == null ? 64 : 512); if (only != null) o.setMaxInstructions(2000000); d.setOptions(o); d.toggleCCode(true); d.toggleSyntaxTree(false); d.setSimplificationStyle("decompile"); };
         DecompilerCallback<Void> cb = new DecompilerCallback<>(currentProgram, cfg) {
             @Override public Void process(DecompileResults r, TaskMonitor m) {
                 Address at = r.getFunction().getEntryPoint();
@@ -159,10 +166,14 @@ public class DumpC extends GhidraScript {
                 if ((k & 15) == 0 || k == total) say("code", k, total); return null;
             }
         };
-        cb.setTimeout(45);
+        cb.setTimeout(only == null ? 45 : 900);
         try { if (!list.isEmpty()) ParallelDecompiler.decompileFunctions(cb, list, monitor); } finally { cb.dispose(); book.close(); }
 
         if (known) helpers(done);
+        if (only != null) {
+            int ok = 0; for (Address at : only) { String c = done.get(at); if (c == null) c = "// Couldn't be turned into C: there is no function here\n"; if (!c.startsWith("// Couldn't be turned into C")) ok++; Files.writeString(out.resolve(Long.toHexString(at.subtract(base)) + ".fixed"), c.strip()); }
+            say("finished", ok, only.size() - ok); return;
+        }
         Map<String, StringBuilder> files = new LinkedHashMap<>(); int loose = 0;
         for (Map.Entry<Address, Fn> e : chosen.entrySet()) {
             String c = done.get(e.getKey()); if (c == null) continue; Fn f = e.getValue();

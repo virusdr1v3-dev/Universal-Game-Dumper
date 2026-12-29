@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
+using Patch_ = GameDumper.Patch;
+
 namespace GameDumper.App;
 
 sealed class MainWindow : Form
@@ -70,7 +72,7 @@ sealed class MainWindow : Form
                 "add" => Add(S("path")), "forget" => Forget(S("path")),
                 "pickExe" => PickExe(), "pickFolder" => PickFolder("Choose the game's folder", null), "pickOut" => PickOut(), "pickMap" => PickFile("Mappings (*.usmap)|*.usmap"),
                 "dump" => Dump(S("path"), S("name"), a!["want"]!.AsArray().Select(x => (string)x!).ToArray(), S("key"), S("map"), (bool?)a["keep"] ?? false),
-                "stop" => Stop(), "close" => CloseNow(S("how") == "stop"), "continue" => Continue(S("path")), "discard" => Discard(S("path")), "show" => Show(S("dir"), S("file")),
+                "patch" => Patch(S("path"), S("key"), S("map")), "stop" => Stop(), "close" => CloseNow(S("how") == "stop"), "continue" => Continue(S("path")), "discard" => Discard(S("path")), "show" => Show(S("dir"), S("file")),
                 "openDump" => await Task.Run(() => Summary(S("dir"))), "tree" => await Task.Run(() => Tree(S("dir"), S("sub"))),
                 "text" => await Task.Run(() => OpenText(S("dir"), S("file"))), "lines" => await Task.Run(() => _text?.Read((int)a!["from"]!, Math.Min(2000, (int)a["count"]!))),
                 "find" => await Task.Run(() => _text?.Find(S("q"), (int)a!["from"]!, (bool)a["back"]!)), "search" => await Search(S("dir"), S("q")),
@@ -87,7 +89,7 @@ sealed class MainWindow : Form
     async Task<object> Begun()
     {
         var (work, left) = _run is { } r ? (Run.Load(r.File) ?? r, []) : Earlier(); if (work != null && _run == null) Follow(work); foreach (var x in left.Append(work)) if (x != null && !Library.Installed().Any(g => Same(g.path, x.Path)) && !_set.Added.Any(p => Same(p, x.Path)) && (File.Exists(x.Path) || Directory.Exists(x.Path))) { _set.Added.Add(x.Path); Save(); }
-        return new { @out = OutRoot(), free = Free(OutRoot()), open = _open, games = await Task.Run(Games), left = left.Select(x => new { path = x.Path, left = Left(x) }).ToList(), work = work == null ? null : new { path = work.Path, step = work.Step, done = work.Done, total = work.Total, elapsed = (long)work.Elapsed } };
+        return new { @out = OutRoot(), free = Free(OutRoot()), open = _open, games = await Task.Run(Games), left = left.Select(x => new { path = x.Path, left = Left(x) }).ToList(), work = work == null ? null : new { path = work.Path, step = work.Step, done = work.Done, total = work.Total, patch = work.Patch, elapsed = (long)work.Elapsed } };
     }
     object Games()
     {
@@ -147,6 +149,13 @@ sealed class MainWindow : Form
         if (_text != null) { _text.Dispose(); _text = null; }
         var r = new Run { Path = path, Name = name, Final = final, Want = want, Key = Run.Lock(key), Map = map.Length > 0 ? map : null, Replace = replace }; r.Start(); Follow(r); return final;
     }
+    object? Patch(string path, string key, string map)
+    {
+        if (_run != null) throw new DumpException("Another dump is running. Wait for it or stop it first.");
+        var dir = DumpOf(path) ?? throw new DumpException("The dump isn't there any more."); if (File.Exists(dir + Run.End) || Directory.Exists(dir + ".part")) throw new DumpException("There is an unfinished dump beside this one. Finish it or start it over first.");
+        if (_text != null) { _text.Dispose(); _text = null; }
+        var r = new Run { Path = path, Name = Path.GetFileName(dir), Final = dir, Key = Run.Lock(key), Map = map.Length > 0 ? map : null, Patch = true }; r.Start(); Follow(r); return null;
+    }
     Run Waiting(string path) => Run.In(Roots()).FirstOrDefault(r => Same(r.Path, path)) ?? throw new DumpException("The unfinished dump isn't there any more.");
     object? Continue(string path) { if (_run != null) throw new DumpException("Another dump is running. Wait for it or stop it first."); var r = Waiting(path); if (r.Alive) { Follow(r); return null; } if (!r.CanGoOn) throw new DumpException("There is nothing left of this dump to go on with. Start it over."); r.Start(); Follow(r); return null; }
     object? Discard(string path) { if (_run != null && Same(_run.Path, path)) throw new DumpException("This dump is running. Stop it first."); Waiting(path).Discard(); return null; }
@@ -167,9 +176,9 @@ sealed class MainWindow : Form
             }
             if (IsDisposed) return; BeginInvoke(() =>
             {
-                _run = null; if (r.Now == "done") { Finished(r); Send(new { ev = "done", path, dir = r.Final }); return; }
+                _run = null; if (r.Now == "done") { Finished(r); Send(new { ev = "done", path, dir = r.Final, patch = r.Patch }); return; }
                 var why = r.Now == "running" && !_stopping ? "The dump stopped by itself. The game may need more memory than this PC has free." : null; if (r.Now == "running") r.CutOff(why); var on = r.CanGoOn; var left = on ? Left(r) : null; var error = r.Error; if (r.Detail is { Length: > 0 } d) try { Directory.CreateDirectory(Home); File.WriteAllText(Path.Combine(Home, "last error.txt"), $"{DateTime.Now:u} {path}\n{d}"); } catch { }
-                if (!on) Task.Run(r.Discard); Send(_stopping ? new { ev = "stopped", path, left } : new { ev = "failed", path, text = error, left });
+                if (!on) Task.Run(r.Discard); Send(_stopping ? new { ev = "stopped", path, left } : new { ev = "failed", path, text = error, patch = r.Patch, left });
             });
         });
     }
@@ -191,6 +200,7 @@ sealed class MainWindow : Form
     object Summary(string dir)
     {
         var j = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "dump.json")))!; _shown = dir;
+        j["canPatch"] = Patch_.Possible(j);
         // The window sorts the names of an object, so the counts travel as a list.
         j["counts"] = new JsonArray(j["counts"]!.AsObject().Select(k => (JsonNode)new JsonArray(k.Key, (long)k.Value!)).ToArray());
         return j;

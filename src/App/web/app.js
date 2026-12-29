@@ -47,7 +47,8 @@ async function look(g) {
 function status(g) { return running && running.path === g.path ? "loader-circle" : g.left ? "rotate-ccw" : g.dump ? "check" : ""; }
 function inner(g) {
   const st = status(g);
-  return `<span class="pic">${g.info?.icon ? `<img src="${g.info.icon}" alt="">` : icon("gamepad-2")}</span><span><b>${esc(g.name)}</b><span>${esc(engineOf(g)) || "&nbsp;"}</span></span><span class="st">${st ? icon(st, st === "loader-circle" ? "spin" : "") + `<span class="sr">${{ check: "dumped", "rotate-ccw": "not finished" }[st] ?? "being dumped"}</span>` : ""}</span>`;
+  const busy = running?.patch ? "being patched" : "being dumped";
+  return `<span class="pic">${g.info?.icon ? `<img src="${g.info.icon}" alt="">` : icon("gamepad-2")}</span><span><b>${esc(g.name)}</b><span>${esc(engineOf(g)) || "&nbsp;"}</span></span><span class="st">${st ? icon(st, st === "loader-circle" ? "spin" : "") + `<span class="sr">${{ check: "dumped", "rotate-ccw": "not finished" }[st] ?? busy}</span>` : ""}</span>`;
 }
 function list() {
   const q = $("#filter").value.trim().toLowerCase(), box = $("#games");
@@ -140,6 +141,13 @@ function setup(g) {
   };
 }
 
+/// Reads again what couldn't be read, and puts it into the dump that is there.
+async function patch(g) {
+  if (running) return; g.fail = null; running = { path: g.path, patch: true, step: "Looking at the problems", done: 0, total: 0, notes: [], began: Date.now() };
+  try { await ask("patch", { path: g.path, key: g.key ?? "", map: g.map ?? "" }); } catch (e) { running = null; g.fail = e.message; }
+  row(g); view();
+}
+
 /// A dump that was cut off. What is done stays, and the rest can go on from there.
 function unfinished(g) {
   const l = g.left, c = /^Ghidra: writing C/.test(l.step), pc = l.total ? ` (${Math.floor(100 * l.done / l.total)}%)` : "";
@@ -195,9 +203,9 @@ function onEvent(m) {
     if (w.t === "step") Object.assign(running, { step: w.name, done: 0, total: 0 }); else if (w.t === "progress") Object.assign(running, { done: w.done, total: w.total }); else if (w.t === "note") { running.notes.push(w.text); if (now === g) notes(); }
     if (now === g) progress(); return;
   }
-  running = null; clearInterval(clock);
-  if (m.ev === "done") { g.dump = m.dir; g.again = false; say(`${g.name} is dumped.`); }
-  if (m.ev === "failed") g.fail = m.text;
+  running = null; clearInterval(clock); const p = $("#patch"); if (p) { p.disabled = false; p.title = ""; }
+  if (m.ev === "done") { g.dump = m.dir; g.again = false; g.fail = null; say(m.patch ? `${g.name} is patched.` : `${g.name} is dumped.`); }
+  if (m.ev === "failed") { g.fail = m.text; if (m.patch) say(m.text); }
   if (m.ev !== "done") g.left = m.left;
   row(g); if (now === g || now && !now.dump) view();
 }
@@ -206,7 +214,7 @@ async function closing() {
   if ($("#ask").open) return;
   if (!running) return ask("close", { how: "keep" });
   const g = games.find(x => same(x.path, running.path));
-  const how = await question(`${g?.name ?? "A game"} is still being dumped`, "It can go on without this window. Open Game Dumper again to see how far it is. If you stop it, what is done is kept and you can continue later.", [["Stop", "stop"], ["Keep dumping", "keep", "main"]]);
+  const how = running.patch ? await question(`${g?.name ?? "A game"} is still being patched`, "It can go on without this window. If you stop it, the dump stays as it was.", [["Stop", "stop"], ["Keep patching", "keep", "main"]]) : await question(`${g?.name ?? "A game"} is still being dumped`, "It can go on without this window. Open Game Dumper again to see how far it is. If you stop it, what is done is kept and you can continue later.", [["Stop", "stop"], ["Keep dumping", "keep", "main"]]);
   if (how) ask("close", { how });
 }
 
@@ -221,10 +229,12 @@ async function dump(g) {
   const counts = s.counts.slice(0, 7).map(([k, v]) => `${num(v)} ${v === 1 ? one(k) : k}`).join(" · ");
   main.innerHTML = `<div class="top"><div class="t"><h1>${esc(g.name)}</h1><p title="${esc(counts)}">${esc(counts || "Nothing was found")}</p></div>
       <button class="small ghost" id="rep" aria-pressed="true">Report</button>
+      ${s.canPatch ? `<button class="small" id="patch"${running ? ` disabled title="Another game is being dumped"` : ""}>${icon("wrench")}Apply patches</button>` : ""}
       <button class="small" id="again">Dump again</button><button class="small main" id="show">${icon("folder-open")}Open folder</button></div>
     <div class="split"><div class="left"><div class="field">${icon("search")}<input id="q" type="text" placeholder="Search in all files" aria-label="Search in all files" spellcheck="false"><button class="icon small" id="qx" hidden aria-label="Clear the search">${icon("x")}</button></div>
       <div class="list" id="tree" tabindex="0" role="tree" aria-label="Files"><div class="in"></div></div></div><div class="grip" id="grip"></div><div class="right" id="right"></div></div>`;
   $("#again").onclick = () => { g.again = true; view(); };
+  if ($("#patch")) $("#patch").onclick = () => patch(g);
   $("#show").onclick = () => ask("show", { dir, file: "" });
   const rep = $("#rep"); rep.onclick = () => { d.file = d.line = d.shown = d.text = null; d.at = -1; d.rows?.draw(); report(s); rep.setAttribute("aria-pressed", "true"); }; report(s);
   grip(); d.rows = rows($("#tree"), 28, drawItem); d.ro = d.rows.ro;
@@ -239,7 +249,10 @@ const DONE = { done: ["check", "Done"], partly: ["triangle-alert", "Partly"], fa
 const took = n => n < 1 ? "" : n < 60 ? Math.round(n) + " s" : `${Math.floor(n / 60)} min ${Math.round(n % 60)} s`;
 function report(s) {
   const part = (t, h) => h ? `<section><h2>${t}</h2>${h}</section>` : "", table = l => l?.length ? `<dl>${l.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join("")}</dl>` : "";
+  const p = s.patch, fail = now?.fail;
   $("#right").innerHTML = `<div class="report" tabindex="0" aria-label="Report">
+    ${fail ? `<section role="alert">${note(fail, "bad", "triangle-alert")}</section>` : ""}
+    ${p ? part("Patched", `<p>${[p.fixed ? `${num(p.fixed)} fixed` : "", p.bytes ? `${num(p.bytes)} kept as bytes` : "", p.left ? `${num(p.left)} still can't be read` : ""].filter(Boolean).join(", ") || "Nothing had to be changed"}.</p>`) : ""}
     ${part(esc([s.engine, s.version].filter(Boolean).join(" ")), (s.confidence ? `<p>${SURE[s.confidence]}${s.evidence.length ? "" : "."}</p>` : "") + (s.evidence?.length ? `<ul>${s.evidence.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : ""))}
     ${part("What was done", (s.steps ?? []).map(x => `<div class="res ${x.state}">${icon(DONE[x.state][0])}<div><b>${esc(x.name)}<span class="sr">: ${DONE[x.state][1]}</span></b><p>${esc(x.detail)}</p></div><small>${took(x.seconds)}</small></div>`).join(""))}
     ${part("Good to know", s.notes.length ? `<ul>${s.notes.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : "")}

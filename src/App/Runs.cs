@@ -12,6 +12,8 @@ namespace GameDumper.App;
 sealed class Run
 {
     public string Path { get; set; } = ""; public string Name { get; set; } = ""; public string Final { get; set; } = ""; public string[] Want { get; set; } = []; public string? Key { get; set; } public string? Map { get; set; } public bool Replace { get; set; }
+    /// This run doesn't make a dump, it repairs the one at Final. Its folders beside it are only for working.
+    public bool Patch { get; set; }
     public string Now { get; set; } = "running"; public string Step { get; set; } = "Starting"; public long Done { get; set; } public long Total { get; set; } public List<string> Notes { get; set; } = []; public List<string[]> Parts { get; set; } = []; public string? Error { get; set; } public string? Detail { get; set; }
     public DateTime Began { get; set; } public DateTime Seen { get; set; } public double Spent { get; set; } public int Pid { get; set; } public DateTime Process { get; set; }
 
@@ -26,14 +28,14 @@ sealed class Run
     public void Save()
     {
         Seen = DateTime.UtcNow; var t = File + "." + Environment.ProcessId; System.IO.File.WriteAllText(t, JsonSerializer.Serialize(this, Js));
-        for (int i = 0; ; i++) try { System.IO.File.Move(t, File, true); return; } catch (Exception e) when (i < 60 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(25); } // somebody is reading it
+        for (int i = 0; ; i++) try { System.IO.File.Move(t, File, true); return; } catch (Exception e) when (i < 60 && e is IOException or UnauthorizedAccessException && i < 60) { Thread.Sleep(25); } // somebody is reading it
     }
     public void Forget() { for (int i = 0; i < 20; i++) try { System.IO.File.Delete(File); return; } catch { Thread.Sleep(25); } }
     /// The process that does the work, if it still does.
     public Process? Worker() { if (Pid == 0) return null; try { var p = System.Diagnostics.Process.GetProcessById(Pid); return !p.HasExited && Math.Abs((p.StartTime.ToUniversalTime() - Process).TotalSeconds) < 3 ? p : null; } catch { return null; } }
     /// Working, or just started and not registered yet.
     public bool Alive => Now == "running" && (Worker() != null || Pid == 0 && DateTime.UtcNow - Seen < TimeSpan.FromSeconds(20));
-    public bool CanGoOn => Now != "done" && System.IO.File.Exists(System.IO.Path.Combine(Part + ".temp", "ledger.json"));
+    public bool CanGoOn => Now != "done" && !Patch && System.IO.File.Exists(System.IO.Path.Combine(Part + ".temp", "ledger.json"));
     public double Elapsed => Spent + (Now == "running" ? Math.Max(0, (DateTime.UtcNow - Began).TotalSeconds) : 0);
     /// Every dump under these folders that is running, or was cut off.
     public static List<Run> In(IEnumerable<string> roots) => roots.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).SelectMany(r => { try { return Directory.GetFiles(r, "*" + End); } catch { return []; } }).Select(Load).OfType<Run>().ToList();
@@ -78,17 +80,19 @@ sealed class Run
         int End(string now, string? error, string? detail = null) { lock (gate) { over = true; r.Spent += (DateTime.UtcNow - r.Began).TotalSeconds; r.Now = now; r.Error = error; r.Detail = detail; r.Save(); } return now == "done" ? 0 : 1; }
         try
         {
+            if (r.Patch) { GameDumper.Patch.Run(r.Final, r.Part, Unlock(r.Key), r.Map, Emit); return End("done", null); }
             Dumper.Run(r.Path, r.Part, r.Want.Aggregate(GameDumper.Want.None, (a, w) => a | Enum.Parse<Want>(w, true)), Unlock(r.Key), r.Map, Emit, true); Place(r); return End("done", null);
         }
         catch (DumpException e) { if (!r.CanGoOn) { Job.Drop(r.Part); Job.Drop(r.Part + ".temp"); } return End("failed", e.Message); }
         catch (IOException e) when ((e.HResult & 0xFFFF) is 0x70 or 0x27) { return End("failed", "The drive is full. Free some space, then continue."); }
         catch (UnauthorizedAccessException e) { return End("failed", "Windows didn't allow access: " + e.Message); }
         catch (OutOfMemoryException) { return End("failed", "The PC ran out of memory. Close other programs, then continue."); }
-        catch (Exception e) { return End("failed", "Something went wrong that the program didn't expect.", e.ToString()); }
+        catch (Exception e) { return End("failed", "Something went wrong that the program didn't expect: " + e.Message, e.ToString()); }
     }
     /// Gives the finished dump its name, and lets go of the one it replaces.
     static void Place(Run r)
     {
+        GC.Collect(); GC.WaitForPendingFinalizers(); // files that were read and forgotten are closed now
         if (Directory.Exists(r.Final))
         {
             bool gone = false; if (r.Replace && System.IO.File.Exists(System.IO.Path.Combine(r.Final, "dump.json"))) for (int i = 0; i < 20 && !gone; i++) try { Directory.Delete(r.Final, true); gone = true; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(250); }
@@ -96,7 +100,17 @@ sealed class Run
         }
         Move(r.Part, r.Final);
     }
-    static void Move(string from, string to) { for (int i = 0; ; i++) try { Directory.Move(from, to); return; } catch (Exception e) when (i < 80 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(250); } }
+    static void Move(string from, string to)
+    {
+        for (int i = 0; i < 60; i++) try { Directory.Move(from, to); return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(250); }
+        // Some program has a file in it open, so Windows doesn't rename the folder. The files can still go one by one, and an open one is copied.
+        foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories).ToList())
+        {
+            var o = System.IO.Path.Combine(to, System.IO.Path.GetRelativePath(from, f)); Directory.CreateDirectory(System.IO.Path.GetDirectoryName(o)!);
+            for (int i = 0; ; i++) try { try { System.IO.File.Move(f, o, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { System.IO.File.Copy(f, o, true); } break; } catch (Exception e) when (i < 20 && e is IOException or UnauthorizedAccessException && i < 20) { Thread.Sleep(250); }
+        }
+        Job.Drop(from);
+    }
 
     /// When this process ends in any way, Windows ends the programs it started (Ghidra, Java) with it.
     static void TakeChildrenAlong()

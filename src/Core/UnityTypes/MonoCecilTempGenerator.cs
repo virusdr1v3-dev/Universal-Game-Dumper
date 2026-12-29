@@ -28,12 +28,22 @@ namespace GameDumper.UnityTypes
             {
                 foreach (AssemblyDefinition assembly in loadedAssemblies.Values)
                 {
-                    assembly.Dispose();
+                    assembly?.Dispose();
                 }
 
                 loadedAssemblies.Clear();
+
+                // Game Dumper: each resolver keeps the DLLs it looked up open as well. While one is open, Windows doesn't let the dump's folder be renamed.
+                foreach (DefaultAssemblyResolver resolver in resolvers)
+                {
+                    resolver.Dispose();
+                }
+
+                resolvers.Clear();
             }
         }
+
+        private readonly List<DefaultAssemblyResolver> resolvers = new List<DefaultAssemblyResolver>();
 
         public AssetTypeTemplateField GetTemplateField(AssetTypeTemplateField baseField, string assemblyName, string nameSpace, string className, UnityVersion unityVersion)
         {
@@ -106,6 +116,7 @@ namespace GameDumper.UnityTypes
             lock (loadedAssemblies)
             {
                 loadedAssemblies[assemblyName] = asmDef;
+                resolvers.Add(resolver);
             }
 
             return asmDef;

@@ -17,7 +17,9 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
     readonly Dictionary<(string, long), string> _scripts = [];
     readonly HashSet<string> _started = [];
 
-    public void Run()
+    public void Run() { try { Read(); } finally { _am.MonoTempGenerator?.Dispose(); _others.UnloadAll(true); } } // the first holds the dump's DLLs open
+
+    void Read()
     {
         job.Step("Finding content");
         var files = Directory.EnumerateFiles(data, "*", SearchOption.AllDirectories).Where(IsContent).Select(f => new FileInfo(f)).OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase).ToList();
@@ -26,6 +28,7 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
         try { _am.LoadClassDatabaseFromPackage(version); } catch (Exception e) { job.Failed("Unity version", version, e); }
         if (managed != null && job.Wants(Want.Data)) _am.MonoTempGenerator = new UnityTypes.MonoCecilTempGenerator(managed);
 
+        if (job.Wants(Want.Data)) Index(files);
         var workers = Enumerable.Range(0, Job.Threads).Select(_ => Task.Factory.StartNew(() => { foreach (var a in _work.GetConsumingEnumerable()) a(); }, TaskCreationOptions.LongRunning)).ToArray();
         job.Step("Images, sound and data");
         long total = Math.Max(1, files.Sum(f => f.Length)), done = 0;
@@ -59,6 +62,25 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
     }
     static bool IsBundle(string f) => Bin.Head(f, 5).Starts("Unity");
 
+    // ---- scripts in other bundles ----------------------------------------------------------
+    // Games with Addressables keep the names of all scripts in one bundle of its own. The others only point to it.
+
+    readonly AssetsManager _others = new() { UseQuickLookup = true }; readonly Dictionary<string, string> _where = new(StringComparer.OrdinalIgnoreCase); readonly Dictionary<string, AssetsFileInstance?> _shared = new(StringComparer.OrdinalIgnoreCase);
+    void Index(List<FileInfo> files)
+    {
+        var bundles = files.Where(f => IsBundle(f.FullName)).ToList(); if (bundles.Count < 2) return;
+        foreach (var b in bundles) try { foreach (var n in _others.LoadBundleFile(b.FullName, false).file.GetAllFileNames()) _where.TryAdd(n, b.FullName); } catch { } finally { _others.UnloadAllBundleFiles(); }
+    }
+    void Scripts(AssetsFileInstance inst)
+    {
+        foreach (var id in inst.file.Metadata.ScriptTypes.Select(s => s.FileId).Where(i => i > 0 && i <= inst.file.Metadata.Externals.Count).Distinct())
+        {
+            var name = inst.file.Metadata.Externals[id - 1].PathName; if (!name.StartsWith("archive:/")) continue; name = name[(name.LastIndexOf('/') + 1)..]; var key = AssetsManager.GetFileLookupKey(name); if (_am.FileLookup.ContainsKey(key)) continue;
+            if (!_shared.TryGetValue(name, out var other)) { try { if (_where.TryGetValue(name, out var at)) { var b = _others.LoadBundleFile(at, true); other = _others.LoadAssetsFileFromBundle(b, b.file.GetAllFileNames().FindIndex(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)), false); } } catch (Exception e) { job.Failed("file", name, e); } _shared[name] = other; }
+            if (other != null) _am.FileLookup[key] = other;
+        }
+    }
+
     void Bundle(string path, long at, long len, long total)
     {
         var bun = _am.LoadBundleFile(path, true);
@@ -76,6 +98,7 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
     void One(AssetsFileInstance inst, string source, long at, long len, long total)
     {
         if (!inst.file.Metadata.TypeTreeEnabled && _am.ClassDatabase == null) { job.Note("This Unity version isn't in the program's list yet, so its content couldn't be read."); return; }
+        if (job.Wants(Want.Data)) Scripts(inst);
         var infos = inst.file.AssetInfos; int i = 0; var cuts = new Dictionary<(AssetsFileInstance, long), List<Cut>>(); var atlases = new Dictionary<(AssetsFileInstance, long), Dictionary<string, (AssetsFileInstance file, AssetTypeValueField data)>>();
         foreach (var info in infos)
         {
@@ -97,7 +120,7 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
             }
             catch (Exception e)
             {
-                if (id == AssetClassID.MonoBehaviour) job.Failed("settings object", $"{ScriptOf(inst, info)} in {source} #{info.PathId}", e);
+                if (id == AssetClassID.MonoBehaviour) Unread(inst, info, source, ScriptOf(inst, info), e.Message, e);
                 else job.Failed(id.ToString(), $"{source} #{info.PathId}", e);
             }
         }
@@ -245,7 +268,7 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
         if (f == null) return;
         // The layout comes from the code, not from the file, so it's checked: written back, it must have the same size.
         long size = f.WriteToByteArray(inst.file.Header.Endianness).Length, real = info.ByteSize;
-        if (size > real || real - size > 3) { job.Failed("settings object", $"{Script(inst, f)} in {source} #{info.PathId}: layout differs ({size} of {real} bytes)"); return; }
+        if (size > real || real - size > 3) { Unread(inst, info, source, Script(inst, f), $"layout differs ({size} of {real} bytes)"); return; }
         var cls = Script(inst, f);
         if (!_json.TryGetValue(cls, out var sb)) _json[cls] = sb = new StringBuilder();
         using var ms = new MemoryStream();
@@ -262,10 +285,25 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
         if (sb.Length > 1 << 20) Flush(cls, sb, false);
     }
 
+    /// An object whose class can't be laid out. A patch keeps its bytes, so that nothing of it is lost.
+    void Unread(AssetsFileInstance inst, AssetFileInfo info, string source, string cls, string why, Exception? e = null)
+    {
+        if (!job.KeepRaw || info.ByteSize > 64 << 20) { job.Failed("settings object", $"{cls} in {source} #{info.PathId}{(e == null ? ": " + why : "")}", e); return; }
+        byte[] raw; lock (inst.LockReader) { var r = inst.file.Reader; r.Position = info.GetAbsoluteByteOffset(inst.file); raw = r.ReadBytes((int)info.ByteSize); }
+        var key = "\0" + cls; if (!_json.TryGetValue(key, out var sb)) _json[key] = sb = new StringBuilder();
+        sb.Append(sb.Length > 0 || !_started.Add(key) ? ",\n" : "[\n").Append(JsonSerializer.Serialize(new { file = source, id = info.PathId, @class = cls, why, size = raw.Length, text = Texts(raw), bytes = Convert.ToBase64String(raw) }, new JsonSerializerOptions { Encoder = Job.Json.Encoder }));
+        job.KeptRaw("settings object", $"{cls} in {source} #{info.PathId}: {why}"); if (sb.Length > 1 << 20) Flush(key, sb, false);
+    }
+    /// Unity writes a text as its length and then its letters, so texts can be found without knowing the class.
+    static List<string> Texts(byte[] b)
+    {
+        var l = new List<string>(); for (int i = 0; i + 4 < b.Length; i += 4) { int n = BitConverter.ToInt32(b, i); if (n < 3 || n > b.Length - i - 4) continue; string s; try { s = new UTF8Encoding(false, true).GetString(b, i + 4, n); } catch { continue; } if (s.Any(c => c < 32 && c is not ('\n' or '\r' or '\t'))) continue; l.Add(s); i += (n + 3) & ~3; } return l;
+    }
+
     readonly Dictionary<string, string> _paths = [];
     void Flush(string cls, StringBuilder sb, bool last)
     {
-        if (!_paths.TryGetValue(cls, out var p)) _paths[cls] = p = job.PathFor($"Data/Settings/{cls}.json");
+        if (!_paths.TryGetValue(cls, out var p)) _paths[cls] = p = job.PathFor(cls[0] == '\0' ? $"Data/Unreadable/{cls[1..]}.json" : $"Data/Settings/{cls}.json");
         if (last) sb.Append("\n]\n");
         File.AppendAllText(p, sb.ToString()); sb.Clear();
     }

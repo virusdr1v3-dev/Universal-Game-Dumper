@@ -14,6 +14,16 @@ public static class Report
     public static string Sure(string c) => c switch { "sure" => "Confirmed", "likely" => "Likely", _ => "Not certain" };
     public static string State(string s) => s switch { "done" => "Done", "partly" => "Partly", "failed" => "Failed", "skipped" => "Skipped", _ => "Not chosen" };
 
+    /// The report of a dump after a patch: the lines about the parts are written again.
+    public static string Patched(string old, System.Text.Json.Nodes.JsonNode dump)
+    {
+        static string E(string s) => s.Replace("|", "\\|").ReplaceLineEndings(" "); var p = dump["patch"]!; var b = new StringBuilder(); var lines = old.ReplaceLineEndings("\n").Split('\n').ToList();
+        void Section(string title, IEnumerable<string> body) { int i = lines.IndexOf("## " + title); if (i < 0) { i = lines.FindIndex(l => l == "## Program"); if (i < 0) i = lines.Count; } else { int e = lines.FindIndex(i + 1, l => l.StartsWith("## ")); lines.RemoveRange(i, (e < 0 ? lines.Count : e) - i); } var l = body.ToList(); if (l.Count > 0) lines.InsertRange(i, [$"## {title}", "", .. l, ""]); }
+        Section("What was done", ["| Part | Result | |", "|---|---|---|", .. dump["steps"]!.AsArray().Select(s => $"| {E((string)s!["name"]!)} | {State((string)s["state"]!)} | {E((string)s["detail"]!)} |")]);
+        Section("Patches", [$"{p["date"]}: {p["fixed"]} fixed, {p["bytes"]} kept as bytes, {p["left"]} still unreadable."]);
+        Section("Good to know", dump["notes"]!.AsArray().Select(n => "- " + n)); return string.Join(Environment.NewLine, lines);
+    }
+
     public static string Markdown(Game g, Job job, string path, string date, long seconds, IEnumerable<Fact> facts, List<Part> parts)
     {
         var b = new StringBuilder(); string E(string s) => s.Replace("|", "\\|").ReplaceLineEndings(" ");

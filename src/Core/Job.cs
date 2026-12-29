@@ -43,6 +43,17 @@ public sealed class Job(string outDir, Want want, string? key, string? mappings,
         emit(new { t = "progress", done = Math.Min(done, total), total });
     }
 
+    // ---- for a patch: reading again what went wrong in an earlier dump ----------------------
+
+    /// Parts that a patch leaves alone.
+    public HashSet<string> Leave { get; } = [];
+    /// The DLLs of the earlier dump, which don't have to be made again.
+    public string? OldDlls { get; init; }
+    /// Objects that can't be understood are kept as bytes instead of being left out.
+    public bool KeepRaw { get; init; }
+    public readonly ConcurrentDictionary<string, long> Raw = new(); public readonly ConcurrentQueue<string> RawItems = new();
+    public void KeptRaw(string kind, string item) { Raw.AddOrUpdate(kind, 1, (_, v) => v + 1); if (RawItems.Count < MaxLogged) RawItems.Enqueue($"[{kind}, kept as bytes] {item}"); }
+
     // ---- the report ------------------------------------------------------------------------
 
     /// One part of the work and how it ended: done, partly, failed, skipped or off (not chosen).
@@ -56,6 +67,7 @@ public sealed class Job(string outDir, Want want, string? key, string? mappings,
     /// Runs one part. A part that fails is written down and the others still run.
     public bool Stage(string name, Want need, Action work, string empty = "Nothing of this kind was found", bool inPlace = false)
     {
+        if (Leave.Contains(name)) return false;
         if (need != Want.None && !Wants(need)) { if ((Offered & need) != 0) Stages.Add(new(name, "off", "Not chosen", 0)); return false; }
         if (_replay.TryDequeue(out var was)) { if (was.Name != name) throw new DumpException(Changed); Close(was); return was.State == "done"; }
         if (inPlace) { _inPlace = name; Book(false); }
