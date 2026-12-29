@@ -6,7 +6,7 @@ Every dump ends with a report: which engine it is and how that was recognised, w
 
 ## Download
 
-Get `Game-Dumper-3.2.1-Setup.exe` from **[Releases](https://github.com/virusdr1v3-dev/Universal-Game-Dumper/releases/latest)** and run it. It needs 64-bit Windows 10 or 11.
+Get `Game-Dumper-3.3.0-Setup.exe` from **[Releases](https://github.com/virusdr1v3-dev/Universal-Game-Dumper/releases/latest)** and run it. It needs 64-bit Windows 10 or 11.
 
 The setup asks where the program goes and where your dumps go, then brings what is missing. What you already have is left alone.
 
@@ -96,7 +96,7 @@ A dump that was cut off (stopped, a crash, the PC switched off) shows **Not fini
 
 ## When something couldn't be read
 
-From version 3.3 on, a dump with entries in `problems.txt` shows an **Apply patches** button. It reads only the affected parts again, from the game's own files, and puts the results into the same dump:
+A dump with entries in `problems.txt` shows an **Apply patches** button. It reads only the affected parts again, from the game's own files, and puts the results into the same dump:
 
 - Functions Ghidra gave up on get up to 15 minutes each instead of 45 seconds.
 - Content is read again with the present version of the program, so fixes in a newer version also help older dumps.
@@ -122,7 +122,7 @@ dotnet build src/Setup -c Release -o out
 dotnet build src/Setup -c Release -o out -p:App=<full path of the zip> -p:Remover=<full path of out/Uninstall.exe>
 ```
 
-For scripts: `Game-Dumper-3.2.1-Setup.exe --silent --dir D --dumps D --extras all`, where `all` can be `none` or a list such as `java,ghidra`.
+For scripts: `Game-Dumper-3.3.0-Setup.exe --silent --dir D --dumps D --extras all`, where `all` can be `none` or a list such as `java,ghidra`.
 
 | Folder | What it is |
 |---|---|
