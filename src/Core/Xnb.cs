@@ -66,7 +66,7 @@ public static class Xnb
     static (byte[], int, int) Texture(BinaryReader r)
     {
         int fmt = r.ReadInt32(), w = r.ReadInt32(), h = r.ReadInt32(), mips = r.ReadInt32(); var d = r.ReadBytes(r.ReadInt32());
-        byte[] Dec(TextureFormat f) => TextureFile.DecodeManagedData(d, f, w, h, false) ?? throw new NotSupportedException("The image couldn't be decoded.");
+        byte[] Dec(TextureFormat f) => Fast.Pixels(d, f, w, h, false) ?? throw new NotSupportedException("The image couldn't be decoded.");
         if (d.Length == 0 || w <= 0 || h <= 0) throw new InvalidDataException("Empty image."); byte[] Map(int size, Action<int, byte[], int> f) { var o = new byte[w * h * 4]; for (int i = 0; i < w * h; i++) f(i * size, o, i * 4); return o; } static byte X(int v, int bits) => (byte)(v * 255 / ((1 << bits) - 1));
         return (fmt switch
         {

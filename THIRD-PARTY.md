@@ -18,6 +18,10 @@ Game Dumper itself is GPL-3.0. It is built on, and shipped with, the work of oth
 | [hlbc](https://github.com/Gui-Yom/hlbc) 0.8 (changed) | HashLink | MIT |
 | [liblcf](https://github.com/EasyRPG/liblcf), its lcf2xml tool | RPG Maker 2000 and 2003 | MIT |
 | [dex2jar](https://github.com/pxb1988/dex2jar) 2.4, with [ASM](https://asm.ow2.io) 9.5 | Android code | Apache-2.0, BSD-3-Clause |
+| [libdeflate](https://github.com/ebiggers/libdeflate), in `vendor/fast` | Writing PNG | MIT |
+| [Texture2DDecoder](https://github.com/K0lb3/texture2ddecoder), in `vendor/fast` | ETC textures | MIT |
+| [bcdec](https://github.com/iOrange/bcdec), in `vendor/fast` | BC7 textures | MIT |
+| [LZMA SDK](https://github.com/ip7z/7zip), its decoder in `vendor/fast` | Unity bundles | public domain |
 | [libtlg-rs](https://github.com/lifegpc/libtlg-rs), followed in `src/Core/Tlg.cs` | Kirikiri pictures | MIT |
 | [AssetsTools.NET](https://github.com/nesrak1/AssetsTools.NET), type reader in `src/Core/UnityTypes` (changed) | Unity data | MIT |
 | [MonoGame](https://github.com/MonoGame/MonoGame), LZX decoder in `src/Core/Lzx.cs` | `.xnb` files | MS-PL or LGPL-2.1 |

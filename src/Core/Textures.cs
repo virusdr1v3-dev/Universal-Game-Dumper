@@ -51,7 +51,7 @@ public static class Textures
     static byte[] Inflate(byte[] b, int at) { using var z = new ZLibStream(new MemoryStream(b, at, b.Length - at), CompressionMode.Decompress); using var m = new MemoryStream(); z.CopyTo(m); return m.ToArray(); }
     static Pic Of(byte[] b, long at, TextureFormat f, int w, int h)
     {
-        if (at >= b.Length) throw new InvalidDataException("The picture's data is missing."); var px = TextureFile.DecodeManagedData(b[(int)at..], f, w, h, false, null); if (px == null || px.Length < w * h * 4) throw new NotSupportedException($"The form {f} isn't supported."); return new(w, h, px.Length == w * h * 4 ? px : px[..(w * h * 4)]);
+        if (at >= b.Length) throw new InvalidDataException("The picture's data is missing."); var px = Fast.Pixels(b[(int)at..], f, w, h, false); if (px == null || px.Length < w * h * 4) throw new NotSupportedException($"The form {f} isn't supported."); return new(w, h, px.Length == w * h * 4 ? px : px[..(w * h * 4)]);
     }
     static Pic Masked(byte[] b, int at, int w, int h, int bits, uint r, uint g, uint bl, uint a)
     {

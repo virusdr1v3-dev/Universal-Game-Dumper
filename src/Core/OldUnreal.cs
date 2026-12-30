@@ -51,8 +51,8 @@ public static class OldUnreal
             c.Load(); bool holes = Of("bMasked") == "true"; px = new byte[d.Length * 4]; for (int i = 0; i < d.Length; i++) { var k = c.Colors[d[i]]; px[i * 4] = k.R; px[i * 4 + 1] = k.G; px[i * 4 + 2] = k.B; px[i * 4 + 3] = (byte)(holes && d[i] == 0 ? 0 : 255); }
         }
         else if (d.Length == w * h * 4) { px = d; for (int i = 0; i < d.Length; i += 4) (px[i], px[i + 2]) = (px[i + 2], px[i]); }
-        else if (d.Length == Math.Max(1, (w + 3) / 4) * Math.Max(1, (h + 3) / 4) * 8) px = AssetsTools.NET.Texture.TextureFile.DecodeManagedData(d, AssetsTools.NET.Texture.TextureFormat.DXT1, w, h, false);
-        else if (d.Length == Math.Max(1, (w + 3) / 4) * Math.Max(1, (h + 3) / 4) * 16) px = fmt is "7" or "TEXF_DXT3" ? Xnb.Dxt3(d, w, h) : AssetsTools.NET.Texture.TextureFile.DecodeManagedData(d, AssetsTools.NET.Texture.TextureFormat.DXT5, w, h, false);
+        else if (d.Length == Math.Max(1, (w + 3) / 4) * Math.Max(1, (h + 3) / 4) * 8) px = Fast.Pixels(d, AssetsTools.NET.Texture.TextureFormat.DXT1, w, h, false);
+        else if (d.Length == Math.Max(1, (w + 3) / 4) * Math.Max(1, (h + 3) / 4) * 16) px = fmt is "7" or "TEXF_DXT3" ? Xnb.Dxt3(d, w, h) : Fast.Pixels(d, AssetsTools.NET.Texture.TextureFormat.DXT5, w, h, false);
         else { job.Failed("image", $"{to}: format {fmt} isn't supported"); return; }
         if (px == null) { job.Failed("image", to); return; } Png.Save(job.PathFor(to), px, w, h, false); job.Count("images");
     }

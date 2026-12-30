@@ -13,7 +13,7 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
 {
     readonly AssetsManager _am = new() { UseTemplateFieldCache = true, UseMonoTemplateFieldCache = true, UseRefTypeManagerCache = true, UseQuickLookup = true };
     readonly BlockingCollection<Action> _work = new(Job.Threads * 2);
-    readonly Dictionary<string, StringBuilder> _json = [];
+    readonly Dictionary<string, MemoryStream> _json = [];
     readonly Dictionary<(string, long), string> _scripts = [];
     readonly HashSet<string> _started = [];
 
@@ -47,9 +47,9 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
             }
             done += f.Length; job.Progress(done, total);
         }
-        _work.CompleteAdding();
+        Send(); Put(0); _work.CompleteAdding();
         Task.WaitAll(workers);
-        foreach (var (k, v) in _json) Flush(k, v, true);
+        var last = _json.Select(j => (path: PathOf(j.Key), text: j.Value)).ToList(); Parallel.ForEach(last, new ParallelOptions { MaxDegreeOfParallelism = Job.Threads }, j => { j.text.Write("\n]\n"u8); Append(j.path, j.text); });
         _am.UnloadAll(true);
     }
 
@@ -83,7 +83,7 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
 
     void Bundle(string path, long at, long len, long total)
     {
-        var bun = _am.LoadBundleFile(path, true);
+        var bun = UnityBundle.Open(_am, path, out _bytes);
         var names = bun.file.GetAllFileNames();
         var insts = new List<AssetsFileInstance>();
         for (int i = 0; i < names.Count; i++)
@@ -93,6 +93,7 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
             try { insts.Add(_am.LoadAssetsFileFromBundle(bun, i, false)); } catch (Exception e) { job.Failed("file", names[i], e); }
         }
         for (int i = 0; i < insts.Count; i++) One(insts[i], names.Count > 3 ? insts[i].name : Path.GetFileNameWithoutExtension(path), at + len * i / insts.Count, len / insts.Count, total);
+        _bytes = null;
     }
 
     void One(AssetsFileInstance inst, string source, long at, long len, long total)
@@ -108,10 +109,10 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
             {
                 switch (id)
                 {
-                    case AssetClassID.Texture2D when job.Wants(Want.Images): Texture(inst, info); break;
+                    case AssetClassID.Texture2D when job.Wants(Want.Images): Texture(inst, info, source); break;
                     case AssetClassID.Sprite when job.Wants(Want.Sprites): Sprite(inst, info, cuts, atlases); break;
                     case AssetClassID.AudioClip when job.Wants(Want.Audio): Audio(inst, info); break;
-                    case AssetClassID.Mesh when job.Wants(Want.Models): Mesh(inst, info); break;
+                    case AssetClassID.Mesh when job.Wants(Want.Models): Mesh(inst, info, source); break;
                     case AssetClassID.TextAsset when job.Wants(Want.Data): Text(inst, info); break;
                     case AssetClassID.Font when job.Wants(Want.Data): Font(inst, info); break;
                     case AssetClassID.VideoClip when job.Wants(Want.Images): Video(inst, info); break;
@@ -120,7 +121,7 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
             }
             catch (Exception e)
             {
-                if (id == AssetClassID.MonoBehaviour) Unread(inst, info, source, ScriptOf(inst, info), e.Message, e);
+                if (id == AssetClassID.MonoBehaviour) { Send(); Put(0); Unread(source, info.PathId, info.ByteSize, () => Raw(inst, info), ScriptOf(inst, info), e.Message, e); }
                 else job.Failed(id.ToString(), $"{source} #{info.PathId}", e);
             }
         }
@@ -162,19 +163,31 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
         {
             try
             {
-                var raw = tex.DecodeTextureRaw(px); if (raw == null || raw.Length < w * h * 4) return;
+                var raw = Fast.Pixels(tex, px); if (raw == null || raw.Length < w * h * 4) return;
+                // The names are given out in order; the pictures of a large sheet are then made on several threads.
+                var cuts = new List<(Cut c, int x, int y, int sw, int sh, string to)>();
                 foreach (var c in list)
+                {
+                    int x = Math.Max(0, (int)Math.Floor(c.X)), y = Math.Max(0, (int)Math.Floor(c.Y)), x2 = Math.Min(w, (int)Math.Ceiling(c.X + c.W)), y2 = Math.Min(h, (int)Math.Ceiling(c.Y + c.H)); int sw = x2 - x, sh = y2 - y;
+                    if (sw > 0 && sh > 0) cuts.Add((c, x, y, sw, sh, job.PathFor($"Images/Sprites/{name}/{c.Name}.png")));
+                }
+                void Make((Cut c, int x, int y, int sw, int sh, string to) q)
+                {
+                    var (c, x, y, sw, sh, to) = q;
                     try
                     {
+                        if (Fast.Png(to, raw, w, x, y, sw, sh, c.Turn is >= 1 and <= 4 ? c.Turn : 0, true, true)) { job.Count("sprites"); return; }
                         // The rows run from the bottom up here, as they do in Unity.
-                        int x = Math.Max(0, (int)Math.Floor(c.X)), y = Math.Max(0, (int)Math.Floor(c.Y)), x2 = Math.Min(w, (int)Math.Ceiling(c.X + c.W)), y2 = Math.Min(h, (int)Math.Ceiling(c.Y + c.H)); int sw = x2 - x, sh = y2 - y; if (sw <= 0 || sh <= 0) continue; bool side = c.Turn == 4; int ow = side ? sh : sw, oh = side ? sw : sh; var o = new byte[ow * oh * 4];
+                        bool side = c.Turn == 4; int ow = side ? sh : sw, oh = side ? sw : sh; var o = new byte[ow * oh * 4];
                         for (int j = 0; j < oh; j++) for (int i = 0; i < ow; i++)
                         {
                             var (sx, sy) = c.Turn switch { 1 => (sw - 1 - i, j), 2 => (i, sh - 1 - j), 3 => (sw - 1 - i, sh - 1 - j), 4 => (sw - 1 - j, i), _ => (i, j) }; int s = ((y + sy) * w + x + sx) * 4, d = (j * ow + i) * 4; o[d] = raw[s]; o[d + 1] = raw[s + 1]; o[d + 2] = raw[s + 2]; o[d + 3] = raw[s + 3];
                         }
-                        Png.Save(job.PathFor($"Images/Sprites/{name}/{c.Name}.png"), o, ow, oh, true, true); job.Count("sprites");
+                        Png.Save(to, o, ow, oh, true, true); job.Count("sprites");
                     }
                     catch (Exception e) { job.Failed("sprite", $"{name}: {c.Name}", e); }
+                }
+                if (cuts.Count < 64) cuts.ForEach(Make); else Parallel.ForEach(cuts, new ParallelOptions { MaxDegreeOfParallelism = Job.Threads }, Make);
             }
             catch (Exception e) { job.Failed("sprite sheet", name, e); }
         });
@@ -182,42 +195,63 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
 
     static string Named(AssetTypeValueField f) { var n = f["m_Name"]; var s = n.IsDummy ? "" : n.AsString; return string.IsNullOrWhiteSpace(s) ? "unnamed" : s; }
 
+    /// The unpacked bundle that is being read. The other threads can go on with it after it was closed.
+    byte[]? _bytes;
+    /// Where an object's data lies that isn't in the object itself. What this gives back can be called on any thread, also later. Null when only this thread can read it.
+    Func<string, long, long, ReadOnlyMemory<byte>>? Later(AssetsFileInstance inst)
+    {
+        if (inst.parentBundle == null) return (path, offset, size) => Loose(inst.path, path, offset, size);
+        if (_bytes is not { } all) return null; var file = inst.parentBundle.file; var list = file.BlockAndDirInfo.DirectoryInfos.ToList(); long start = file.Header.GetFileDataOffset(); var at = inst.path;
+        return (path, offset, size) =>
+        {
+            if (size <= 0 || string.IsNullOrEmpty(path)) return default; var name = path[(path.LastIndexOf('/') + 1)..]; var d = list.Find(x => x.Name == name);
+            return d == null ? Loose(at, path, offset, size) : all.AsMemory(checked((int)(start + d.Offset + offset)), (int)size);
+        };
+    }
     byte[]? Stream(AssetsFileInstance inst, string path, long offset, long size)
     {
         if (size <= 0 || string.IsNullOrEmpty(path)) return null;
-        var name = path[(path.LastIndexOf('/') + 1)..];
-        if (inst.parentBundle != null && BundleHelper.GetDirInfo(inst.parentBundle.file, name) is { } d)
+        if (inst.parentBundle != null && BundleHelper.GetDirInfo(inst.parentBundle.file, path[(path.LastIndexOf('/') + 1)..]) is { } d)
         {
             var r = inst.parentBundle.file.DataReader; r.Position = d.Offset + offset; return r.ReadBytes((int)size);
         }
-        foreach (var dir in new[] { Path.GetDirectoryName(inst.path) ?? data, data, Path.Combine(data, "Resources") })
+        return Loose(inst.path, path, offset, size);
+    }
+    byte[]? Loose(string from, string path, long offset, long size)
+    {
+        if (size <= 0 || string.IsNullOrEmpty(path)) return null; var name = path[(path.LastIndexOf('/') + 1)..];
+        foreach (var dir in new[] { Path.GetDirectoryName(from) ?? data, data, Path.Combine(data, "Resources") })
         {
             var p = Path.Combine(dir, name); if (!File.Exists(p)) continue;
             using var f = Bin.Open(p); f.Position = offset; return f.Bytes(size);
         }
         return null;
     }
-
-    void Texture(AssetsFileInstance inst, AssetFileInfo info)
+    /// Fetches an object's bytes and layout here, and does the rest with its fields on another thread where that is possible.
+    void Hand(AssetsFileInstance inst, AssetFileInfo info, string kind, string source, Action<AssetTypeValueField, Func<string, long, long, ReadOnlyMemory<byte>>> work)
     {
-        var f = _am.GetBaseField(inst, info);
+        if (Later(inst) is not { } more) { work(_am.GetBaseField(inst, info), (p, o, n) => Stream(inst, p, o, n)); return; }
+        var t = _am.GetTemplateBaseField(inst, info); var raw = Raw(inst, info); bool big = inst.file.Header.Endianness; var id = info.PathId;
+        _work.Add(() => { try { work(t.MakeValue(new AssetsFileReader(new MemoryStream(raw)) { BigEndian = big }, 0), more); } catch (Exception e) { job.Failed(kind, $"{source} #{id}", e); } });
+    }
+
+    void Texture(AssetsFileInstance inst, AssetFileInfo info, string source) => Hand(inst, info, "Texture2D", source, (f, more) =>
+    {
         var tex = TextureFile.ReadTextureFile(f);
         if (tex.m_Width <= 0 || tex.m_Height <= 0) return;
-        var px = tex.pictureData is { Length: > 0 } ? tex.pictureData : Stream(inst, tex.m_StreamData.path, (long)tex.m_StreamData.offset, tex.m_StreamData.size);
-        if (px == null || px.Length == 0) { if (tex.m_StreamData.size > 0) job.Failed("image", tex.m_Name + ": its data file is missing"); return; }
+        var px = tex.pictureData is { Length: > 0 } ? tex.pictureData : more(tex.m_StreamData.path, (long)tex.m_StreamData.offset, tex.m_StreamData.size);
+        if (px.Length == 0) { if (tex.m_StreamData.size > 0) job.Failed("image", tex.m_Name + ": its data file is missing"); return; }
         var name = Named(f);
-        _work.Add(() =>
+        try
         {
-            try
-            {
-                var raw = tex.DecodeTextureRaw(px);
-                if (raw == null || raw.Length < tex.m_Width * tex.m_Height * 4) { job.Failed("image", $"{name}: format {(TextureFormat)tex.m_TextureFormat} not supported"); return; }
-                Png.Save(job.PathFor($"Images/{name}.png"), raw, tex.m_Width, tex.m_Height, true, true);
-                job.Count("images");
-            }
-            catch (Exception e) { job.Failed("image", $"{name} ({(TextureFormat)tex.m_TextureFormat})", e); }
-        });
-    }
+            string? to = null; if (Fast.Direct(tex) && Fast.Png(to = job.PathFor($"Images/{name}.png"), tex, px.Span)) { job.Count("images"); return; }
+            var raw = Fast.Pixels(tex, px);
+            if (raw == null || raw.Length < tex.m_Width * tex.m_Height * 4) { job.Failed("image", $"{name}: format {(TextureFormat)tex.m_TextureFormat} not supported"); return; }
+            Png.Save(to ?? job.PathFor($"Images/{name}.png"), raw, tex.m_Width, tex.m_Height, true, true);
+            job.Count("images");
+        }
+        catch (Exception e) { job.Failed("image", $"{name} ({(TextureFormat)tex.m_TextureFormat})", e); }
+    });
 
     void Audio(AssetsFileInstance inst, AssetFileInfo info)
     {
@@ -245,7 +279,9 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
 
     void Font(AssetsFileInstance inst, AssetFileInfo info)
     {
-        var f = _am.GetBaseField(inst, info); var d = f["m_FontData"]; if (d.IsDummy) return;
+        // A font can have millions of bytes, and the layout calls each of them a field of its own. Read as one block it's done at once.
+        var t = _am.GetTemplateBaseField(inst, info).Clone(); if (t.Children.Find(c => c.Name == "m_FontData")?.Children is [{ IsArray: true, Children: [_, { ValueType: AssetValueType.Int8 or AssetValueType.UInt8, Children.Count: 0, IsAligned: false }] } list]) list.ValueType = AssetValueType.ByteArray;
+        var f = t.MakeValue(new AssetsFileReader(new MemoryStream(Raw(inst, info))) { BigEndian = inst.file.Header.Endianness }, 0, _am.GetRefTypeManager(inst)); var d = f["m_FontData"]; if (d.IsDummy) return;
         var a = d["Array"].IsDummy ? d : d["Array"]; byte[] b;
         if (a.Value?.ValueType == AssetValueType.ByteArray) b = a.AsByteArray; else b = a.Children.Select(c => c.Value.ValueType == AssetValueType.Int8 ? (byte)c.AsSByte : c.AsByte).ToArray();
         if (b.Length > 4) job.Write($"Data/Fonts/{Named(f)}{(b[0] == 'O' ? ".otf" : ".ttf")}", b, "fonts");
@@ -261,38 +297,76 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
 
     // ---- settings and values -------------------------------------------------------------
 
+    // Reading an object and writing it as JSON is most of the work here, and needs nothing but its bytes and its layout. So this thread only fetches those,
+    // the others do the rest, a batch each, and the results are put down in the old order.
+
+    sealed class Item { public required string Source, Class; public required long Id; public required byte[] Raw; public required AssetTypeTemplateField Layout; public required bool Big; public RefTypeManager? Refs; public int From, To; public string? Bad; public Exception? Error; }
+    sealed class Batch { public readonly List<Item> Items = []; public long Size; public readonly MemoryStream Text = new(); public readonly ManualResetEventSlim Done = new(); }
+    readonly Queue<Batch> _order = new(); Batch _batch = new(); readonly Dictionary<AssetTypeTemplateField, (bool plain, bool refs)> _layouts = new(ReferenceEqualityComparer.Instance);
+
     void Behaviour(AssetsFileInstance inst, AssetFileInfo info, string source)
     {
         if (_am.MonoTempGenerator == null && !inst.file.Metadata.TypeTreeEnabled) return;
-        var f = _am.GetBaseField(inst, info);
-        if (f == null) return;
-        // The layout comes from the code, not from the file, so it's checked: written back, it must have the same size.
-        long size = f.WriteToByteArray(inst.file.Header.Endianness).Length, real = info.ByteSize;
-        if (size > real || real - size > 3) { Unread(inst, info, source, Script(inst, f), $"layout differs ({size} of {real} bytes)"); return; }
-        var cls = Script(inst, f);
-        if (!_json.TryGetValue(cls, out var sb)) _json[cls] = sb = new StringBuilder();
-        using var ms = new MemoryStream();
-        using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Encoder = Job.Json.Encoder, SkipValidation = true }))
-        {
-            w.WriteStartObject(); w.WriteString("file", source); w.WriteNumber("id", info.PathId);
-            foreach (var c in f.Children) if (c.FieldName is not ("m_GameObject" or "m_Script" or "m_Enabled")) { w.WritePropertyName(c.FieldName); Json(w, c, 0); }
-            w.WriteEndObject();
-        }
-        if (sb.Length > 0 || _started.Contains(cls)) sb.Append(",\n"); else sb.Append("[\n");
-        _started.Add(cls);
-        sb.Append(Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length));
-        job.Count("settings objects");
-        if (sb.Length > 1 << 20) Flush(cls, sb, false);
+        var t = _am.GetTemplateBaseField(inst, info); if (t == null) return; var refs = _am.GetRefTypeManager(inst); var raw = Raw(inst, info); bool big = inst.file.Header.Endianness;
+        if (!_layouts.TryGetValue(t, out var l)) _layouts[t] = l = (t.Children.Count > 2 && t.Children[0].Name == "m_GameObject" && t.Children[1].Name == "m_Enabled" && t.Children[2].Name == "m_Script", HasRefs(t, 0));
+        // The script is named at the same place in every object: after m_GameObject (12 bytes) and m_Enabled (4).
+        string cls; if (l.plain && raw.Length >= 28 && inst.file.Header.Version >= 14) { var r = new AssetsFileReader(new MemoryStream(raw)) { BigEndian = big, Position = 16 }; int file = r.ReadInt32(); cls = Script(inst, file, r.ReadInt64()); }
+        else { var p = t.MakeValue(new AssetsFileReader(new MemoryStream(raw)) { BigEndian = big }, 0, refs)["m_Script"]; cls = Script(inst, p["m_FileID"].AsInt, p["m_PathID"].AsLong); }
+        var item = new Item { Source = source, Class = cls, Id = info.PathId, Raw = raw, Layout = t, Big = big, Refs = refs };
+        // Layouts of referenced objects are looked up while reading, which only one thread may do.
+        if (l.refs) { Send(); var alone = new Batch(); alone.Items.Add(item); _order.Enqueue(alone); Read(alone); Put(Job.Threads * 6); return; }
+        _batch.Items.Add(item); _batch.Size += raw.Length; if (_batch.Items.Count >= 64 || _batch.Size >= 1 << 18) { Send(); Put(Job.Threads * 6); }
     }
+    static bool HasRefs(AssetTypeTemplateField t, int depth) => depth > 60 || t.ValueType == AssetValueType.ManagedReferencesRegistry || t.Children.Any(c => HasRefs(c, depth + 1));
+    static byte[] Raw(AssetsFileInstance inst, AssetFileInfo info) { lock (inst.LockReader) { var r = inst.file.Reader; r.Position = info.GetAbsoluteByteOffset(inst.file); return r.ReadBytes((int)info.ByteSize); } }
+
+    void Send() { if (_batch.Items.Count == 0) return; var b = _batch; _batch = new(); _order.Enqueue(b); _work.Add(() => Read(b)); }
+    static void Read(Batch b)
+    {
+        try
+        {
+            using var w = new Utf8JsonWriter(b.Text, new JsonWriterOptions { Encoder = Job.Json.Encoder, SkipValidation = true });
+            foreach (var i in b.Items)
+            {
+                i.From = i.To = (int)b.Text.Length;
+                try
+                {
+                    var f = i.Layout.MakeValue(new AssetsFileReader(new MemoryStream(i.Raw)) { BigEndian = i.Big }, 0, i.Refs);
+                    // The layout comes from the code, not from the file, so it's checked: written back, it must have the same size.
+                    long size = f.WriteToByteArray(i.Big).Length, real = i.Raw.Length; if (size > real || real - size > 3) { i.Bad = $"layout differs ({size} of {real} bytes)"; continue; }
+                    w.WriteStartObject(); w.WriteString("file", i.Source); w.WriteNumber("id", i.Id);
+                    foreach (var c in f.Children) if (c.FieldName is not ("m_GameObject" or "m_Script" or "m_Enabled")) { w.WritePropertyName(c.FieldName); Json(w, c, 0); }
+                    w.WriteEndObject(); w.Flush(); i.To = (int)b.Text.Length;
+                }
+                catch (Exception e) { i.Error = e; }
+                finally { w.Reset(); if (i.To == i.From) b.Text.SetLength(i.From); }
+            }
+        }
+        finally { b.Done.Set(); }
+    }
+    /// Puts finished batches into the files' texts, and waits when more than "left" are still open.
+    void Put(int left)
+    {
+        while (_order.TryPeek(out var b) && (b.Done.IsSet || _order.Count > left))
+        {
+            b.Done.Wait(); _order.Dequeue(); var text = b.Text.GetBuffer();
+            foreach (var i in b.Items)
+            {
+                if (i.To == i.From) { Unread(i.Source, i.Id, i.Raw.Length, () => i.Raw, i.Class, i.Error?.Message ?? i.Bad ?? "", i.Error); continue; }
+                Begin(i.Class).Write(text, i.From, i.To - i.From); job.Count("settings objects"); Ease(i.Class);
+            }
+        }
+    }
+    MemoryStream Begin(string key) { if (!_json.TryGetValue(key, out var m)) _json[key] = m = new(); m.Write(_started.Add(key) ? "[\n"u8 : ",\n"u8); return m; }
+    void Ease(string key) { var m = _json[key]; if (m.Length > 1 << 20) Append(PathOf(key), m); }
 
     /// An object whose class can't be laid out. A patch keeps its bytes, so that nothing of it is lost.
-    void Unread(AssetsFileInstance inst, AssetFileInfo info, string source, string cls, string why, Exception? e = null)
+    void Unread(string source, long id, long size, Func<byte[]> bytes, string cls, string why, Exception? e = null)
     {
-        if (!job.KeepRaw || info.ByteSize > 64 << 20) { job.Failed("settings object", $"{cls} in {source} #{info.PathId}{(e == null ? ": " + why : "")}", e); return; }
-        byte[] raw; lock (inst.LockReader) { var r = inst.file.Reader; r.Position = info.GetAbsoluteByteOffset(inst.file); raw = r.ReadBytes((int)info.ByteSize); }
-        var key = "\0" + cls; if (!_json.TryGetValue(key, out var sb)) _json[key] = sb = new StringBuilder();
-        sb.Append(sb.Length > 0 || !_started.Add(key) ? ",\n" : "[\n").Append(JsonSerializer.Serialize(new { file = source, id = info.PathId, @class = cls, why, size = raw.Length, text = Texts(raw), bytes = Convert.ToBase64String(raw) }, new JsonSerializerOptions { Encoder = Job.Json.Encoder }));
-        job.KeptRaw("settings object", $"{cls} in {source} #{info.PathId}: {why}"); if (sb.Length > 1 << 20) Flush(key, sb, false);
+        if (!job.KeepRaw || size > 64 << 20) { job.Failed("settings object", $"{cls} in {source} #{id}{(e == null ? ": " + why : "")}", e); return; }
+        var raw = bytes(); var key = "\0" + cls;
+        Begin(key).Write(JsonSerializer.SerializeToUtf8Bytes(new { file = source, id, @class = cls, why, size = raw.Length, text = Texts(raw), bytes = Convert.ToBase64String(raw) }, new JsonSerializerOptions { Encoder = Job.Json.Encoder }));
+        job.KeptRaw("settings object", $"{cls} in {source} #{id}: {why}"); Ease(key);
     }
     /// Unity writes a text as its length and then its letters, so texts can be found without knowing the class.
     static List<string> Texts(byte[] b)
@@ -301,20 +375,17 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
     }
 
     readonly Dictionary<string, string> _paths = [];
-    void Flush(string cls, StringBuilder sb, bool last)
-    {
-        if (!_paths.TryGetValue(cls, out var p)) _paths[cls] = p = job.PathFor(cls[0] == '\0' ? $"Data/Unreadable/{cls[1..]}.json" : $"Data/Settings/{cls}.json");
-        if (last) sb.Append("\n]\n");
-        File.AppendAllText(p, sb.ToString()); sb.Clear();
-    }
+    string PathOf(string cls) => _paths.TryGetValue(cls, out var p) ? p : _paths[cls] = job.PathFor(cls[0] == '\0' ? $"Data/Unreadable/{cls[1..]}.json" : $"Data/Settings/{cls}.json");
+    static void Append(string path, MemoryStream m) { using var f = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, 0); f.Write(m.GetBuffer(), 0, (int)m.Length); m.SetLength(0); if (m.Capacity > 1 << 22) m.Capacity = 0; }
 
-    string Script(AssetsFileInstance inst, AssetTypeValueField f)
+    string Script(AssetsFileInstance inst, AssetTypeValueField f) { var p = f["m_Script"]; return Script(inst, p["m_FileID"].AsInt, p["m_PathID"].AsLong); }
+    string Script(AssetsFileInstance inst, int file, long id)
     {
-        var p = f["m_Script"]; var key = (inst.path + p["m_FileID"].AsInt, p["m_PathID"].AsLong);
+        var key = (inst.path + file, id);
         if (_scripts.TryGetValue(key, out var s)) return s;
         try
         {
-            var ext = _am.GetExtAsset(inst, p);
+            var ext = _am.GetExtAsset(inst, file, id);
             if (ext.baseField != null) { var ns = ext.baseField["m_Namespace"].AsString; s = (ns.Length > 0 ? ns + "." : "") + ext.baseField["m_ClassName"].AsString; }
         }
         catch { }
@@ -356,18 +427,19 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
 
     static AssetTypeValueField Arr(AssetTypeValueField f) => f["Array"].IsDummy ? f : f["Array"];
 
-    void Mesh(AssetsFileInstance inst, AssetFileInfo info)
+    void Mesh(AssetsFileInstance inst, AssetFileInfo info, string source) { var uv = inst.file.Metadata.UnityVersion; Hand(inst, info, "Mesh", source, (f, more) => Mesh(f, more, uv)); }
+    void Mesh(AssetTypeValueField f, Func<string, long, long, ReadOnlyMemory<byte>> more, string unity)
     {
-        var f = _am.GetBaseField(inst, info); var name = Named(f);
+        var name = Named(f);
         var vd = f["m_VertexData"]; var chans = Arr(vd["m_Channels"]).Children;
         int count = (int)vd["m_VertexCount"].AsUInt;
         if (count == 0 || chans == null || chans.Count == 0) { if (f["m_MeshCompression"].AsByte != 0) job.Failed("model", name + ": compressed mesh, not supported"); return; }
         var d = vd["m_DataSize"]; var verts = d.Value?.ValueType == AssetValueType.ByteArray ? d.AsByteArray : Arr(d).AsByteArray;
-        if (verts.Length == 0) { var s = f["m_StreamData"]; if (!s.IsDummy) verts = Stream(inst, s["path"].AsString, (long)s["offset"].AsULong, s["size"].AsUInt) ?? []; }
+        if (verts.Length == 0) { var s = f["m_StreamData"]; if (!s.IsDummy) { var m = more(s["path"].AsString, (long)s["offset"].AsULong, s["size"].AsUInt); verts = m.ToArray(); } }
         if (verts.Length == 0) return;
         var ib = f["m_IndexBuffer"]; var idx = ib.Value?.ValueType == AssetValueType.ByteArray ? ib.AsByteArray : Arr(ib).AsByteArray;
         bool wide = !f["m_IndexFormat"].IsDummy && f["m_IndexFormat"].AsInt == 1;
-        var v = new UnityVersion(inst.file.Metadata.UnityVersion is { Length: > 3 } uv && !uv.StartsWith("0.0") ? uv : version);
+        var v = new UnityVersion(unity is { Length: > 3 } && !unity.StartsWith("0.0") ? unity : version);
         bool y2018 = v.major >= 2018 , y2019 = v.major >= 2019;
 
         var ch = chans.Select(c => (stream: (int)c["stream"].AsByte, offset: (int)c["offset"].AsByte, format: (int)c["format"].AsByte, dim: c["dimension"].AsByte & 0xF)).ToArray();
@@ -386,23 +458,47 @@ public sealed class UnityAssets(Job job, string data, string version, string? ma
         int uvc = y2018 ? 4 : 3;
         bool hasN = ch.Length > 1 && ch[1].dim >= 3, hasUv = ch.Length > uvc && ch[uvc].dim >= 2;
         if (ch[0].dim < 3) return;
-        var sb = new StringBuilder(); var I = CultureInfo.InvariantCulture;
+        var parts = Arr(f["m_SubMeshes"]).Children.Select(sm => (topo: sm["topology"].IsDummy ? 0 : sm["topology"].AsInt, first: (int)sm["firstByte"].AsUInt, n: (int)sm["indexCount"].AsUInt, bv: sm["baseVertex"].IsDummy ? 0 : (int)sm["baseVertex"].AsLong)).ToList();
+        if (!parts.Any(p => p.topo is 0 or 1 && p.n > 2 || p.topo == 2 && p.n > 3)) return;
+        var sb = new Lines(); float[] Numbers(int c, int dim, bool mirror) { var o = new float[count * dim]; for (int i = 0, n = 0; i < count; i++) for (int k = 0; k < dim; k++) { var x = Read(c, i, k); o[n++] = k == 0 && mirror ? -x : x; } return o; }
         // Unity is left-handed, OBJ right-handed: x is mirrored and the triangles are turned round.
-        for (int i = 0; i < count; i++) sb.Append(I, $"v {-Read(0, i, 0):0.######} {Read(0, i, 1):0.######} {Read(0, i, 2):0.######}\n");
-        if (hasUv) for (int i = 0; i < count; i++) sb.Append(I, $"vt {Read(uvc, i, 0):0.######} {Read(uvc, i, 1):0.######}\n");
-        if (hasN) for (int i = 0; i < count; i++) sb.Append(I, $"vn {-Read(1, i, 0):0.####} {Read(1, i, 1):0.####} {Read(1, i, 2):0.####}\n");
-        int part = 0; bool faces = false;
-        foreach (var sm in Arr(f["m_SubMeshes"]).Children)
+        sb.Put("v"u8, Numbers(0, 3, true), 3, 6); if (hasUv) sb.Put("vt"u8, Numbers(uvc, 2, false), 2, 6); if (hasN) sb.Put("vn"u8, Numbers(1, 3, true), 3, 4);
+        int part = 0, kind = (hasUv ? 1 : 0) + (hasN ? 2 : 0);
+        foreach (var (topo, first, n, bv) in parts)
         {
-            int topo = sm["topology"].IsDummy ? 0 : sm["topology"].AsInt, first = (int)sm["firstByte"].AsUInt, n = (int)sm["indexCount"].AsUInt, bv = sm["baseVertex"].IsDummy ? 0 : (int)sm["baseVertex"].AsLong;
-            sb.Append(I, $"g part{part++}\n");
+            sb.Put("g part"u8).Put(part++).Put("\n"u8); var list = new List<int>(Math.Max(0, n) * (topo == 1 ? 3 : 1));
             int At(int k) => (wide ? (int)BitConverter.ToUInt32(idx, first + k * 4) : BitConverter.ToUInt16(idx, first + k * 2)) + bv + 1;
-            string P(int k) { var q = At(k); return hasUv && hasN ? $"{q}/{q}/{q}" : hasUv ? $"{q}/{q}" : hasN ? $"{q}//{q}" : $"{q}"; }
-            if (topo == 0) for (int k = 0; k + 2 < n; k += 3) { sb.Append("f ").Append(P(k + 2)).Append(' ').Append(P(k + 1)).Append(' ').Append(P(k)).Append('\n'); faces = true; }
-            else if (topo == 2) for (int k = 0; k + 3 < n; k += 4) { sb.Append("f ").Append(P(k + 3)).Append(' ').Append(P(k + 2)).Append(' ').Append(P(k + 1)).Append(' ').Append(P(k)).Append('\n'); faces = true; }
-            else if (topo == 1) for (int k = 0; k + 2 < n; k++) { sb.Append("f ").Append(P(k + 2 - (k & 1))).Append(' ').Append(P(k + 1 + (k & 1))).Append(' ').Append(P(k)).Append('\n'); faces = true; }
+            if (topo == 0) for (int k = 0; k + 2 < n; k += 3) { list.Add(At(k + 2)); list.Add(At(k + 1)); list.Add(At(k)); }
+            else if (topo == 2) for (int k = 0; k + 3 < n; k += 4) { list.Add(At(k + 3)); list.Add(At(k + 2)); list.Add(At(k + 1)); list.Add(At(k)); }
+            else if (topo == 1) for (int k = 0; k + 2 < n; k++) { list.Add(At(k + 2 - (k & 1))); list.Add(At(k + 1 + (k & 1))); list.Add(At(k)); }
+            sb.Faces(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list), topo == 2 ? 4 : 3, kind);
         }
-        if (faces) job.Write($"Models/{name}.obj", sb.ToString(), "models");
+        using var file = new FileStream(job.PathFor($"Models/{name}.obj"), FileMode.Create, FileAccess.Write, FileShare.None, 0); file.Write(sb.Done); job.Count("models");
+    }
+
+    /// Text that goes to a file, without strings in between.
+    sealed class Lines
+    {
+        byte[] _b = new byte[1 << 16]; int _n; public ReadOnlySpan<byte> Done => _b.AsSpan(0, _n);
+        Span<byte> Room(int n) { if (_b.Length - _n < n) Array.Resize(ref _b, Math.Max(_b.Length * 2, _n + n)); return _b.AsSpan(_n); }
+        public Lines Put(ReadOnlySpan<byte> t) { t.CopyTo(Room(t.Length)); _n += t.Length; return this; }
+        public Lines Put(int v) { v.TryFormat(Room(16), out int n, default, CultureInfo.InvariantCulture); _n += n; return this; }
+        public void Put(ReadOnlySpan<byte> name, float[] v, int each, int places)
+        {
+            for (int at = 0; at < v.Length;) // a few thousand lines at a time, so that little room is enough
+            {
+                var some = v.AsSpan(at, Math.Min(v.Length - at, each * 4096)); at += some.Length; int n = Fast.Lines(some, each, places, name, Room(some.Length / each * (name.Length + 1 + each * 48))); _n += n; if (n > 0) continue;
+                var form = "0." + new string('#', places); for (int i = 0; i < some.Length; i += each) { Put(name); for (int k = 0; k < each; k++) { Put(" "u8); some[i + k].TryFormat(Room(64), out n, form, CultureInfo.InvariantCulture); _n += n; } Put("\n"u8); }
+            }
+        }
+        public void Faces(ReadOnlySpan<int> v, int each, int kind)
+        {
+            while (v.Length > 0)
+            {
+                var some = v[..Math.Min(v.Length, each * 4096)]; v = v[some.Length..]; int n = Fast.Faces(some, each, kind, Room(some.Length / each * (2 + each * 40))); _n += n; if (n > 0) continue;
+                for (int i = 0; i < some.Length; i += each) { Put("f"u8); for (int k = 0; k < each; k++) { int q = some[i + k]; Put(" "u8).Put(q); if ((kind & 1) != 0) Put("/"u8).Put(q); if ((kind & 2) != 0) Put(kind == 3 ? "/"u8 : "//"u8).Put(q); } Put("\n"u8); }
+            }
+        }
     }
 }
 

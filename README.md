@@ -130,6 +130,7 @@ For scripts: `Game-Dumper-3.3.0-Setup.exe --silent --dir D --dumps D --extras al
 | `src/Core` | Engine detection and all the readers |
 | `src/Source2` | The Source 2 reader, a program of its own |
 | `src/Setup` | The setup and the uninstaller (WPF on the .NET Framework that Windows has) |
+| `vendor/fast` | The slowest inner loops in C++ (`fast.dll`): texture blocks to pixels, PNG, LZMA. `sh vendor/fast/build.sh` builds it with MinGW-w64. Without it, or with `GAMEDUMPER_FAST=0`, the C# versions do the same work |
 | `src/Cli` | A small command-line runner for tests |
 | `vendor` | Code and tools by others that are shipped with it. `vendor/README.txt` says what was changed and how each was built |
 

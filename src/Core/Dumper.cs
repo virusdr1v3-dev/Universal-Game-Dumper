@@ -46,7 +46,7 @@ public static class Dumper
         finally { Job.Drop(job.Out + ".temp"); }
     }
     /// The version a dump was made with, for patches of a later one.
-    public const string Version = "3.3.0";
+    public const string Version = "3.4.0";
     /// Which files a dump reads, with their sizes and dates.
     static string Mark(string path, Game g) => string.Join("\n", new[] { path, g.Exe, g.Data }.Concat(g.Archives).OfType<string>().Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(f => { var i = new FileInfo(f); return $"{f}|{i.Length}|{i.LastWriteTimeUtc.Ticks}"; }));
 

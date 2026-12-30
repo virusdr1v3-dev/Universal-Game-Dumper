@@ -269,6 +269,7 @@ public static class Png
 {
     public static void Save(string path, byte[] px, int w, int h, bool bgra = true, bool flip = false)
     {
+        if (Fast.Png(path, px, w, 0, 0, w, h, 0, bgra, flip)) return;
         using var f = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16);
         f.Write([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10]);
         var ihdr = new byte[13];

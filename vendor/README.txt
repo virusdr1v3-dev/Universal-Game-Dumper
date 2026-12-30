@@ -9,3 +9,4 @@ hldump             Built on hlbc 0.8 (github.com/Gui-Yom/hlbc, MIT). Changed: ar
 lcf2xml            From liblcf (github.com/EasyRPG/liblcf, MIT), built with -DLIBLCF_WITH_ICU=OFF -DLIBLCF_WITH_XML=OFF -DLIBLCF_WITH_INI=OFF -DBUILD_SHARED_LIBS=OFF and the tool switched on without the XML reader.
 dex2jar            2.4 (github.com/pxb1988/dex2jar, Apache-2.0), only the parts needed to read .dex files.
 ffdec, vgmstream, unrpyc, UndertaleModLib, Underanalyzer: see THIRD-PARTY.md.
+fast               Written for this program (fast.cpp), with libdeflate (MIT), bcdec (MIT), the ETC part of Texture2DDecoder (MIT) and LzmaDec from the LZMA SDK (public domain), all unchanged. Build: sh fast/build.sh

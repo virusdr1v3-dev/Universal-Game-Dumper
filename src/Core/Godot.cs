@@ -153,7 +153,7 @@ public static class Godot
             17 => AssetsTools.NET.Texture.TextureFormat.DXT1, 19 => AssetsTools.NET.Texture.TextureFormat.DXT5, 20 => AssetsTools.NET.Texture.TextureFormat.BC4, 21 => AssetsTools.NET.Texture.TextureFormat.BC5, 22 => AssetsTools.NET.Texture.TextureFormat.BC7,
             _ => throw new NotSupportedException($"Image format {fmt} is not supported.")
         };
-        var px = AssetsTools.NET.Texture.TextureFile.DecodeManagedData(b.AsSpan(start).ToArray(), tf, w, h, true) ?? throw new NotSupportedException("Couldn't decode.");
+        var px = Fast.Pixels(b.AsSpan(start).ToArray(), tf, w, h, true) ?? throw new NotSupportedException("Couldn't decode.");
         Png.Save(job.PathFor($"Images/{stem}.png"), px, w, h); job.Count("images");
     }
 
